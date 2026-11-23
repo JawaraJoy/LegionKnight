@@ -51,6 +51,7 @@ namespace Rush
 
         public void ReadMail(MailDefinition definition)
         {
+            CanvasManager.Instance.GetPanel<MailBoxProtPanel>()?.DismissStatus();
             m_Definition = definition;
             ShowInternal();
             RefreshInternal();

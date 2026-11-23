@@ -100,7 +100,7 @@ namespace Rush.Tests
             CheckInternal(!(bool)ReadInternal(m_Handler, "m_IsSpawningNextPlatform"), "Activation cancels pending spawn");
             var platformCollider = m_Platform.GetComponent<Collider2D>();
             var playerCollider = m_Player.GetComponent<Collider2D>();
-            CheckInternal(Physics2D.GetIgnoreCollision(platformCollider, playerCollider), "Boost collision ignore applied");
+            CheckInternal(!Physics2D.GetIgnoreCollision(platformCollider, playerCollider), "Boost preserves landing-trigger collision");
             m_Handler.ActivateBoost();
             CheckInternal(m_Starts == starts + 1, "Repeated activation cannot double-spend or double-start");
             yield return TickForInternal(c_SpawnDelay * 2f);
@@ -130,7 +130,7 @@ namespace Rush.Tests
             CheckInternal(m_Ends == ends + 1 && !m_View.Content.activeSelf && ActiveButtonsInternal.Count == 0,
                 "Natural completion sends one end and clears combo UI");
             CheckInternal((bool)ReadInternal(m_Player.Jump, "m_CanJump"), "Natural completion restores jump");
-            CheckInternal(!Physics2D.GetIgnoreCollision(platformCollider, playerCollider), "Natural completion restores collision");
+            CheckInternal(!Physics2D.GetIgnoreCollision(platformCollider, playerCollider), "Natural completion preserves collision");
             CheckInternal(m_Handler.IsBoostActive, "Post-boost delay keeps spawn gated");
             yield return WaitUntilInternal(() => !m_Handler.IsBoostActive, "Post-boost delay releases handler");
             CheckInternal(m_Handler.GlobalPerfectCount == 0, "Completion clears perfect streak");
@@ -327,6 +327,13 @@ namespace Rush.Tests
                 yield return null;
             }
             CheckInternal(true, label);
+        }
+
+        private void FixedUpdate()
+        {
+            // The fixture bank is inactive; drive its physics clock independently of render ticks.
+            if (Result == "Running" && m_Platform != null && m_Platform.gameObject.activeSelf)
+                m_Platform.FixedTick();
         }
 
         private void TickInternal()

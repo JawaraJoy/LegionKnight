@@ -32,6 +32,7 @@ namespace Rush
         private UnityEvent<StageConfig> m_OnStageCompleted;
         [SerializeField] private UnityEvent<BossUnitConfig> m_OnBossDefeated;
         [SerializeField] private UnityEvent m_OnEncounterReset;
+        [SerializeField] private UnityEvent<int> m_OnBattleWaveCleared = new();
         [SerializeField] private int m_ClassicCycleAetherStock = 1;
 
         public UnityEvent<StageConfig> OnSelectStage => m_OnSelectStage;
@@ -114,6 +115,7 @@ private StageSelectionField FindStageSelection(StageConfig stageConfig)
                 if (stageSelection.StageState == StageState.Locked) return;
                 m_SelectedStageConfig = stage;
                 OnSelectStageInvoke(m_SelectedStageConfig);
+                m_PlatformHandler.ConfigureMinionPlatforms(m_SelectedStageConfig.MinionPlatforms);
                 m_PlatformHandler.Prepare(m_SelectedStageConfig.PlatformHandlerConfig);
             }
         }
@@ -173,7 +175,6 @@ private StageSelectionField FindStageSelection(StageConfig stageConfig)
                 {
                     // Loop kembali ke wave pertama
                     m_CurrentWaveIndex = 0;
-                    StartCurrentWaveSet();
                 }
                 else
                 {
@@ -183,11 +184,12 @@ private StageSelectionField FindStageSelection(StageConfig stageConfig)
                     SetStageCompleted(m_UsedStageConfig);
 
                     OnStageCompletedInvoke(m_UsedStageConfig);
+                    return;
                 }
-                return;
             }
 
             StartCurrentWaveSet();
+            OnBattleWaveClearedInvoke(BattleWaveNumber - 1);
         }
 
         /// <summary>
@@ -232,6 +234,7 @@ private StageSelectionField FindStageSelection(StageConfig stageConfig)
 
             if (m_PlatformHandler != null)
             {
+                m_PlatformHandler.ConfigureMinionPlatforms(m_UsedStageConfig.MinionPlatforms);
                 m_PlatformHandler.Prepare(m_UsedStageConfig.PlatformHandlerConfig);
                 m_PlatformHandler.Play();
             }
@@ -261,6 +264,7 @@ private StageSelectionField FindStageSelection(StageConfig stageConfig)
         }
 
         // ── Reset ─────────────────────────────────────────────────────────────
+        private void OnBattleWaveClearedInvoke(int clearedWave) => m_OnBattleWaveCleared?.Invoke(clearedWave);
         private void OnBossDefeatedInvoke(BossUnitConfig boss) => m_OnBossDefeated?.Invoke(boss);
         private void OnEncounterResetInvoke() => m_OnEncounterReset?.Invoke();
 

@@ -68,7 +68,9 @@ namespace Rush
             var damage = ability as DamageAbilityConfig;
             var modifier = ability as StatModifierConfig;
             var delivered = ability.StatusEffectOnDelivered?.FirstOrDefault();
+#if UNITY_EDITOR || AETHERJUMP_ALLAIN_ANOMALIES
             var entity = (ability as AnomalyIncursionConfig)?.Entity;
+#endif
             switch (key)
             {
                 case "power": return Power(ability.Power, level, steps);
@@ -84,10 +86,12 @@ namespace Rush
                 case "shieldRate": return damage == null ? null : Percent(damage.ShieldFromDamageRate);
                 case "markMax": return (skill.OnHitMarkForDescription ?? delivered)?.MaxStackCount.ToString();
                 case "blast": return delivered is AnomalySignConfig sign && sign.Collapse != null ? Power(sign.Collapse.Power, level, steps) : null;
+#if UNITY_EDITOR || AETHERJUMP_ALLAIN_ANOMALIES
                 case "deathBlast": return entity?.DeathExplosion == null ? null : Power(entity.DeathExplosion.Power, level, steps);
                 case "deathRadius": return entity?.DeathExplosion == null ? null : Number(entity.DeathExplosion.Range);
                 case "entities": return entity?.Count.ToString();
                 case "entityHP": return entity?.Unit?.MainStats.GetFinalStat(entity.Unit.Progression.Level).Health.ToString();
+#endif
                 case "max": return modifier?.MaxStackCount.ToString();
                 case "starting": return modifier?.GetStartingStack().ToString();
                 case "decay": return modifier == null ? null : Number(modifier.StackDurationUpdate);

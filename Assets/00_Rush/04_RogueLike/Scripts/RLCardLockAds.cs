@@ -1,102 +1,55 @@
-using UnityEngine;
 using LegionKnight;
+using TMPro;
+using UnityEngine;
 using UnityEngine.UI;
 
 namespace Rush
 {
-    public class RLCardLockAds : UIView
+    public sealed class RLCardLockAds : MonoBehaviour
     {
-        [SerializeField]
-        private Button m_ButtonAds;
-        [SerializeField]
-        private Button m_ButtonCard;
+        [SerializeField] private Button m_ButtonAds;
+        [SerializeField] private Button m_ButtonDiamonds;
+        [SerializeField] private TMP_Text m_Status;
+        [SerializeField] private ItemConfig m_Diamond;
+        private CurrenciesControl m_Wallet;
+        private bool m_Paying;
 
-        [System.Serializable]
-        private sealed class LockedTintField
+        internal ItemConfig Diamond => m_Diamond;
+
+        internal void Present(bool visible, bool paying, string message = null, bool busy = false)
         {
-            [SerializeField] private Graphic m_Graphic;
-            [SerializeField] private Color m_LockedColor = Color.white;
-            private Color m_OriginalColor;
-
-            public void Apply()
-            {
-                if (m_Graphic == null) return;
-                m_OriginalColor = m_Graphic.color;
-                m_Graphic.color = m_LockedColor;
-            }
-
-            public void Restore()
-            {
-                if (m_Graphic != null) m_Graphic.color = m_OriginalColor;
-            }
+            m_Paying = paying || busy;
+            gameObject.SetActive(visible);
+            if (!visible) return;
+            m_Status.text = message ?? (paying ? "Unlocking..." : "Unlock fourth card");
+            RefreshButtonsInternal();
         }
-
-        [SerializeField] private LockedTintField[] m_LockedTints = System.Array.Empty<LockedTintField>();
-        private StageManager m_StageManager;
-        private int m_RequestVersion;
-
-        private void Start()
-        {
-            m_ButtonAds.onClick.AddListener(WatchAds);
-            m_StageManager = RushGameManager.Instance.StageManager;
-            m_StageManager.OnStageStart.AddListener(HandleStageStart);
-            m_ButtonCard.interactable = false;
-        }
-        private void WatchAds()
-        {
-            if (!isActiveAndEnabled || !IsShown || m_ButtonCard.interactable) return;
-            var ads = UnityService.Instance?.UnityAdsManager;
-            if (ads == null || ads.LevelPlayService != null && ads.LevelPlayService.HasActiveRequest) return;
-            int requestVersion = ++m_RequestVersion;
-            ads.ShowRewardedAd(() => OnAdWatchedInternal(requestVersion));
-        }
-
-        private void OnAdWatchedInternal(int requestVersion)
-        {
-            if (this == null || !isActiveAndEnabled || requestVersion != m_RequestVersion || !IsShown) return;
-            InvalidateRewardRequestInternal();
-            HideInternal();
-            m_ButtonCard.interactable = true;
-        }
-
-        protected override void ShowInternal()
-        {
-            InvalidateRewardRequestInternal();
-            base.ShowInternal();
-            m_ButtonCard.interactable = false;
-        }
-    
 
         private void OnEnable()
         {
-            foreach (var tint in m_LockedTints) tint?.Apply();
+            m_Wallet = Player.Instance?.CurrencyControl;
+            if (m_Wallet != null)
+                m_Wallet.OnCurrencyChanged.AddListener(OnCurrencyChangedInternal);
+            RefreshButtonsInternal();
         }
 
         private void OnDisable()
         {
-            InvalidateRewardRequestInternal();
-            foreach (var tint in m_LockedTints) tint?.Restore();
-        }
-        private void InvalidateRewardRequestInternal() => m_RequestVersion++;
-
-        private void OnDestroy()
-        {
-            InvalidateRewardRequestInternal();
-            if (m_ButtonAds != null)
-            {
-                m_ButtonAds.onClick.RemoveListener(WatchAds);
-            }
-
-            if (m_StageManager != null)
-            {
-                m_StageManager.OnStageStart.RemoveListener(HandleStageStart);
-            }
+            if (m_Wallet != null)
+                m_Wallet.OnCurrencyChanged.RemoveListener(OnCurrencyChangedInternal);
+            m_Wallet = null;
         }
 
-
-        private void HandleStageStart(StageConfig stageConfig)
+        private void OnCurrencyChangedInternal(Currency currency)
         {
-            ShowInternal();
+            if (currency.ItemConfig == m_Diamond) RefreshButtonsInternal();
+        }
+
+        private void RefreshButtonsInternal()
+        {
+            m_ButtonAds.interactable = !m_Paying;
+            m_ButtonDiamonds.interactable = !m_Paying && m_Wallet != null && m_Diamond != null &&
+                m_Wallet.GetCurrencyAmount(m_Diamond) >= RogueLikeCardPanel.FourthSlotPrice;
         }
     }
 }

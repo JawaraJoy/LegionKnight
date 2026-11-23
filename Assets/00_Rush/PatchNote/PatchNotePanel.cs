@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using LegionKnight;
+using LegionKnight.Prototype;
+using System.Text.RegularExpressions;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -20,10 +22,18 @@ namespace Rush
             public PatchNoteRow Template;
             public Button Continue;
             public WelcomePanel Welcome;
+            public ScrollRect Versions;
+            public Button VersionTemplate;
         }
 
         [SerializeField] private WelcomeField m_Welcome;
         private readonly List<PatchNoteRow> m_Rows = new();
+
+        private readonly List<MailDefinition> m_Notes = new();
+        private readonly List<Button> m_Tabs = new();
+        private static readonly Regex s_Version = new(@"\b\d+\.\d+(?:\.\d+)+\b");
+        private static readonly Color32 s_TabInk = new(43, 46, 80, 255);
+        private static readonly Color32 s_TabIvory = new(255, 245, 220, 255);
 
         protected override void ShowInternal()
         {
@@ -36,7 +46,59 @@ namespace Rush
         private void RefreshInternal()
         {
             var manager = GameManager.Instance?.PatchNoteManager;
-            var note = manager != null ? manager.CurrentPatchNote : null;
+            m_Notes.Clear();
+            if (manager != null)
+            {
+                foreach (var entry in manager.PublishedNotes)
+                    if (entry != null && !m_Notes.Contains(entry)) m_Notes.Add(entry);
+                if (m_Notes.Count == 0 && manager.CurrentPatchNote != null) m_Notes.Add(manager.CurrentPatchNote);
+            }
+
+            FitInternal();
+            if (m_Welcome?.Continue != null) m_Welcome.Continue.interactable = true;
+            BindVersionsInternal();
+            SelectVersionInternal(m_Notes.Count == 0 ? -1 : 0);
+        }
+
+        private void BindVersionsInternal()
+        {
+            if (m_Welcome?.Versions == null || m_Welcome.VersionTemplate == null) return;
+            var strip = m_Welcome.Versions;
+            strip.gameObject.SetActive(m_Notes.Count != 0);
+            for (int i = 0; i < m_Notes.Count; i++)
+            {
+                if (i == m_Tabs.Count)
+                {
+                    int index = i;
+                    var clone = Instantiate(m_Welcome.VersionTemplate, strip.content, false);
+                    clone.onClick.AddListener(() => SelectVersionInternal(index));
+                    m_Tabs.Add(clone);
+                }
+                var tab = m_Tabs[i];
+                tab.gameObject.SetActive(true);
+                var label = tab.GetComponentInChildren<TMP_Text>(true);
+                string title = m_Notes[i].Label ?? string.Empty;
+                var version = s_Version.Match(title);
+                label.text = version.Success ? version.Value : title;
+            }
+            for (int i = m_Notes.Count; i < m_Tabs.Count; i++) m_Tabs[i].gameObject.SetActive(false);
+            LayoutRebuilder.ForceRebuildLayoutImmediate(strip.content);
+            strip.StopMovement();
+            strip.horizontalNormalizedPosition = 0f;
+            strip.content.anchoredPosition = Vector2.zero;
+        }
+
+        private void SelectVersionInternal(int index)
+        {
+            if (index >= m_Notes.Count || index < -1) return;
+            for (int i = 0; i < m_Notes.Count && i < m_Tabs.Count; i++)
+            {
+                bool selected = i == index;
+                var tab = m_Tabs[i];
+                tab.interactable = !selected;
+                tab.GetComponentInChildren<TMP_Text>(true).color = selected ? s_TabIvory : s_TabInk;
+            }
+            var note = index >= 0 ? m_Notes[index] : null;
             string title = note != null ? note.Label ?? string.Empty : string.Empty;
             string body = note != null ? note.Description : string.Empty;
             m_TitlePatchText.text = title;
@@ -46,8 +108,6 @@ namespace Rush
                 return;
             }
 
-            FitInternal();
-            m_Welcome.Continue.interactable = true;
             var scroll = m_Welcome.Scroll;
             Canvas.ForceUpdateCanvases();
             float width = scroll.content.rect.width;

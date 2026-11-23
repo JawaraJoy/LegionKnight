@@ -1,4 +1,4 @@
-﻿using UnityEngine;
+using UnityEngine;
 using Google.Play.AppUpdate;
 using Google.Play.Common;
 using System.Collections;
@@ -29,15 +29,29 @@ namespace LegionKnight
         [SerializeField] private UnityEvent m_OnDownloaded;
         [SerializeField] private UnityEvent m_OnFailed;
         [SerializeField] private UnityEvent m_OnCanceled;
-        [SerializeField] private UnityEvent<float> m_OnProgressChanged; // 👈 Progress (0f - 1f)
+        [SerializeField] private UnityEvent<float> m_OnProgressChanged; // ðŸ‘ˆ Progress (0f - 1f)
 
         /// <summary>
         /// Call this to begin checking for updates.
         /// </summary>
-        public void CheckUpdate()
+        public void CheckUpdate() => CheckUpdateInternal();
+
+        private void CheckUpdateInternal()
         {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            // Reuse the bootstrap result and preserve the existing login/UI callbacks.
+            var startup = Rush.ContentDelivery.PlayStoreStartupCheckpoint.Shared;
+            if (startup.CanSkipLegacyCheck)
+            {
+                startup.ConsumeLegacyCheck();
+                OnUpToDateInvoke();
+                return;
+            }
+#endif
             StartCoroutine(CheckingForUpdate());
         }
+
+        private void OnUpToDateInvoke() => m_OnUpToDate?.Invoke();
 
         private IEnumerator CheckingForUpdate()
         {
@@ -66,7 +80,7 @@ namespace LegionKnight
                 else
                 {
                     Debug.Log("[InAppUpdate] App is already up to date.");
-                    m_OnUpToDate?.Invoke();
+                    OnUpToDateInvoke();
                 }
             }
             else

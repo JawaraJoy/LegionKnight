@@ -35,8 +35,16 @@ namespace Rush
         public void ClearCard()
         {
             m_CardConfig = null;
+            m_SelectButton.interactable = false;
             if (m_RowLayout != null) m_RowLayout.ignoreLayout = true;
             HideInternal();
+        }
+        internal void ShowClosedSlot(bool visible)
+        {
+            m_CardConfig = null;
+            m_SelectButton.interactable = false;
+            if (m_RowLayout != null) m_RowLayout.ignoreLayout = !visible;
+            if (IsShown) HideInternal();
         }
         private void OnDestroy()
         {
@@ -79,6 +87,7 @@ namespace Rush
             m_CardIcon.sprite = cardConfig.CollectibleField.Icon;
             m_CardRarityColorOutline.color = edge;
             m_CardRarityColorBackground.color = edge;
+            m_SelectButton.interactable = true;
             ShowInternal();
         }
         private void OnSelectButtonClicked()

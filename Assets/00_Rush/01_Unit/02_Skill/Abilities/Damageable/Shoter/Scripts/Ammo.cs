@@ -170,7 +170,10 @@ protected void OnShotInvoke(AbilityContext context)
                 if (IsTargetInvalid())
                     TryRetarget();
 
-                UpdateRotation();
+                if (m_Config.InstantHoming)
+                    FaceTargetInstant(m_Targetable);
+                else
+                    UpdateRotation();
             }
 
             float deltaDistance = Move();
@@ -317,7 +320,7 @@ protected void OnShotInvoke(AbilityContext context)
                 return;
 
             ITargetable newTarget = m_Shooter.GetNewTargetForAmmo();
-            if (newTarget != null)
+            if (newTarget != null || m_Config.InstantHoming)
                 m_Targetable = newTarget;
         }
 

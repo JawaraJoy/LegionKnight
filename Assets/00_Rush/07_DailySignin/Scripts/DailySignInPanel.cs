@@ -153,7 +153,7 @@ namespace Rush
             if (m_RewardsPopup != null && result is DailySignInClaimResult claim)
                 m_RewardsPopup.Present(claim);
             else
-                CanvasManager.Instance.GetPanel<ShopResultPanel>()?.Show(result);
+                CanvasManager.Instance.GetPanel<LootedPanel>()?.ShowReceipt(result);
         }
 
         private void OnClaimFailedInternal(string message)

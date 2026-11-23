@@ -1,3 +1,4 @@
+#if UNITY_EDITOR || AETHERJUMP_ALLAIN_ANOMALIES
 using UnityEngine;
 
 namespace Rush
@@ -22,3 +23,4 @@ namespace Rush
         public int Barriers => Mathf.Max(0, m_Barriers);
     }
 }
+#endif

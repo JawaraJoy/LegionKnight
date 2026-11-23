@@ -289,6 +289,7 @@ namespace Rush
                 parts.Add(Percent(aegis.LifeStealPerStackAtLevel(level) + cardSteps * (aegis.LifeStealPerStackAtLevel(2) - aegis.LifeStealPerStackAtLevel(1))) + " life steal per stack.");
             else if (ability is StatModifierConfig modifier)
                 parts.Add(DescribeModifier(modifier, level, cardSteps));
+#if UNITY_EDITOR || AETHERJUMP_ALLAIN_ANOMALIES
             else if (ability is AnomalyIncursionConfig incursion)
             {
                 AnomalyEntityField entity = incursion.Entity;
@@ -300,6 +301,7 @@ namespace Rush
                         parts.Add("On entity death: " + DescribeAbility(entity.DeathExplosion, level, levels, visited, depth + 1, cardSteps: cardSteps, controller: controller));
                 }
             }
+#endif
             else if (ability is SummonAbilityConfig summon)
             {
                 int count = summon.SpawnSetup == null ? 1 : Mathf.Max(1, summon.SpawnSetup.BurstCount);

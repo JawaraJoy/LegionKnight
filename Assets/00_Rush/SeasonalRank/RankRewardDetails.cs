@@ -112,7 +112,7 @@ namespace Rush
                     m_Dialog.estimate.text = $"Your rank #{m_Place.ToString("N0", s_Numbers)}  •  Est. {tier.amount.text} Diamonds";
                 first = tier.lastRank + 1;
             }
-            m_Dialog.note.text = "Your final rank at reset sets your reward. Send it to your Inbox at login, then claim it there.";
+            m_Dialog.note.text = "Your final rank at reset sets your reward. Claim at login or later from your Inbox.";
         }
     }
 }

@@ -67,8 +67,7 @@ namespace Rush
         {
             CanvasManager.Instance.GetPanel<IAPBundleDetailPanel>()?.Hide();
 
-            var resultPanel = CanvasManager.Instance.GetPanel<ShopResultPanel>();
-            resultPanel?.Show(result);
+            CanvasManager.Instance.GetPanel<LootedPanel>()?.ShowReceipt(result);
         }
 
         private void OnPurchaseFailedInternal(IAPBundleConfig bundle, string reason) =>

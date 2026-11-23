@@ -182,6 +182,7 @@ private void OnWaveLevelChangedInvoke(int waveLevel)
             if (waveConfig == null) return;
             if (m_IncludeBoss != includeBoss) ResetProgressionInternal();
             m_IncludeBoss = includeBoss;
+            m_PlatformEncounterActive = true;
             ++m_WaveVersion;
             m_CurrentEnemyWave = waveConfig;
             m_IsWaitingForBossClear = UsesSpawnPolicy && waveConfig.SpawnPolicy.ClearMinionsBeforeBoss;
@@ -322,14 +323,22 @@ private void OnWaveLevelChangedInvoke(int waveLevel)
                 OnEnemyDespawnInvoke(unit);
             }
             DespawnBossInternal(unit, grantRewards);
+            DrainPlatformMinionsInternal();
             if (!m_IsResetting && UsesSpawnPolicy && m_BossUnitExisten == null && m_WaveState != WaveState.Cleared)
                 UpdateState();
         }
 
         protected virtual void GrantDefeatRewardsInternal(EnemyUnitConfig config)
         {
+            var playerScore = RushPlayer.Instance.PlayerScore;
+            if (config is MinionUnitConfig)
+            {
+                playerScore.AddMinionRewards(config.ExpReward, config.ScoreReward);
+                return;
+            }
+
             RushGameManager.Instance.RogueLikeManager.AddForPlayerExperience(config.ExpReward);
-            RushPlayer.Instance.PlayerScore.AddScore(config.ScoreReward);
+            playerScore.AddScore(config.ScoreReward);
         }
 
         protected virtual void SetBossDetailVisibleInternal(bool visible)
@@ -386,6 +395,7 @@ private void OnWaveLevelChangedInvoke(int waveLevel)
                     SetCurrentWaveIcon(wave.BossConfig?.CollectibleField.Icon ?? wave.Icon);
                     break;
             }
+            PublishMinionPlatformEncounterInternal();
         }
         private void SetCurrentWaveIndexInternal(int waveIndex)
         {
@@ -545,7 +555,7 @@ private void OnWaveLevelChangedInvoke(int waveLevel)
                 // Preparation and the death animation still occupy a slot.
                 // The boss lead-in starts after every minion has returned.
                 SetCurrentThresholdInternal(0);
-                if (m_ReservedEnemies.Count > 0) return;
+                if (m_ReservedEnemies.Count > 0 || m_PendingPlatformMinions.Count > 0) return;
                 m_IsWaitingForBossClear = false;
             }
             if (m_CurrentThreshold < currentMaxThreshold) return;
@@ -574,6 +584,7 @@ private void OnWaveLevelChangedInvoke(int waveLevel)
             try
             {
                 ++m_SpawnGeneration;
+                ClearPlatformMinionsInternal();
                 var reserved = new List<Unit>(m_ReservedEnemies);
                 foreach (Unit unit in reserved) ReturnUnitToPoolInternal(unit, false);
                 StopAllCoroutines();

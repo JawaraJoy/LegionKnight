@@ -30,6 +30,31 @@ namespace Rush
         private bool m_ShowHeroes = true;
         private RarityConfig m_Filter;
 
+        public void BrowseHero(int direction) => BrowseHeroInternal(direction);
+
+        private void BrowseHeroInternal(int direction)
+        {
+            if (!m_ShowHeroes || !isActiveAndEnabled || (direction != -1 && direction != 1)) return;
+
+            var heroes = Player.Instance.HeroesCollection;
+            var roster = heroes.HeroUnits;
+            var current = heroes.SelectedHero;
+            int index = roster.FindIndex(unit => unit?.HeroConfig == current);
+            if (index < 0 && direction < 0) index = 0;
+
+            for (int step = 0; step < roster.Count; step++)
+            {
+                index = (index + direction + roster.Count) % roster.Count;
+                var next = roster[index]?.HeroConfig;
+                if (next == null || next == current) continue;
+                if (m_Filter != null && next.CollectibleField.RarityConfig != m_Filter) continue;
+
+                heroes.SetSelectedHero(next);
+                m_HeroView.Refresh();
+                return;
+            }
+        }
+
         private void BindCardInternal(HeroSelectView view)
         {
             if (view.TryGetComponent(out PreparationHeroCard card))

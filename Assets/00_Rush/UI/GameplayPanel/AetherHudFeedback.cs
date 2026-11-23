@@ -18,6 +18,8 @@ namespace Rush
         [SerializeField] private AetherHudTrails m_Trails;
         [SerializeField] private CanvasGroup m_IdleArt;
         [SerializeField] private TMP_Text m_ReadyPrompt;
+        [SerializeField] private MoreMountains.Feedbacks.MMF_Player m_ActivationFlash;
+        [SerializeField] private CanvasGroup m_ActivationTitle;
         private bool m_WasActive;
         private float m_FadeTime, m_LastActivePhase;
         private PlatformHandler m_Handler;
@@ -34,6 +36,7 @@ namespace Rush
             m_Button.onClick.AddListener(ActivateInternal);
             m_Handler.OnBoostStart.AddListener(StartBoostInternal);
             m_Handler.OnPrepare.AddListener(PrepareInternal);
+            m_Handler.OnBoostEnd.AddListener(HideTitleInternal);
             RefreshInternal();
         }
         private void OnDestroy()
@@ -42,19 +45,30 @@ namespace Rush
             if (m_Handler == null) return;
             m_Handler.OnBoostStart.RemoveListener(StartBoostInternal);
             m_Handler.OnPrepare.RemoveListener(PrepareInternal);
+            m_Handler.OnBoostEnd.RemoveListener(HideTitleInternal);
         }
         private void OnDisable()
         {
+            HideTitleInternal();
             m_WasActive = false;
             m_FadeTime = 0;
             if (m_Trails != null) m_Trails.Present(false, false, 0f, 0f);
         }
-        private void PrepareInternal() { m_WasActive = false; m_FadeTime = 0; m_Ready = false; m_Total = 0; m_LastFill = -1; m_Tenths = -1; }
+        private void PrepareInternal() { HideTitleInternal(); m_WasActive = false; m_FadeTime = 0; m_Ready = false; m_Total = 0; m_LastFill = -1; m_Tenths = -1; }
         private void ActivateInternal() { if (m_Handler != null) m_Handler.ActivateBoost(); }
         private void StartBoostInternal(float duration, int combo)
         {
             m_Total = duration; m_Ready = false; m_Tenths = -1;
-            if (isActiveAndEnabled) m_Sound.PlayOneShot(m_StartClip);
+            if (!isActiveAndEnabled) return;
+            m_Sound.PlayOneShot(m_StartClip);
+            if (m_ActivationFlash != null && m_ActivationFlash.gameObject.activeInHierarchy)
+                m_ActivationFlash.PlayFeedbacks();
+        }
+
+        private void HideTitleInternal()
+        {
+            if (m_ActivationFlash != null && m_ActivationFlash.IsPlaying) m_ActivationFlash.StopFeedbacks();
+            if (m_ActivationTitle != null) m_ActivationTitle.alpha = 0f;
         }
         private void LateUpdate() => RefreshInternal();
         private void RefreshInternal()

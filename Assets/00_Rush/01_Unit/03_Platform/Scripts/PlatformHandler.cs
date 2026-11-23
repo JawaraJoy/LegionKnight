@@ -7,7 +7,7 @@ using UnityEngine.Events;
 
 namespace Rush
 {
-    public class PlatformHandler : MonoBehaviour, IReseter
+    public partial class PlatformHandler : MonoBehaviour, IReseter
     {
         [SerializeField, MMReadOnly]
         private PlatformHandlerConfig m_Config;
@@ -80,6 +80,15 @@ namespace Rush
         private Coroutine m_SpawnCoroutine;
         private Coroutine m_ResumeCoroutine;
         private int m_SpawnVersion;
+        private Platform2D m_IncomingPlatform;
+        private Camera m_BattleCamera;
+        private float m_ArrivalWaitRemaining;
+
+        internal const float ArrivalLeadSeconds = 0.5f;
+        internal int ArrivalSequence => m_SpawnVersion;
+        internal Platform2D IncomingPlatform => m_IncomingPlatform;
+        internal Camera BattleCamera => m_BattleCamera;
+        internal float ArrivalWaitRemaining => m_ArrivalWaitRemaining;
         private bool m_IsResetting;
         private bool m_HasBoostEnded;
         private Platform2D m_ActiveBoostPlatform;
@@ -175,10 +184,12 @@ namespace Rush
             ClearPreparedPlatformConfigsInternal();
             ClearWaitingListPlatformConfigInternal();
             m_Config = config;
+            ClearMinionEncounterInternal();
 
             Unit unitPlayer = RushPlayer.Instance.Unit;
             if (unitPlayer.HasBind(out PlatformController controller))
             {
+                PrewarmMinionPlatformsInternal(controller);
                 AddPreparedPlatformsConfigInternal(config.InitialPlatformConfigs, controller);
                 if (unitPlayer.Config is IHasPlatform owner)
                     AddPreparedPlatformsConfigInternal(owner.UniquePlatforms, controller);
@@ -405,33 +416,56 @@ namespace Rush
         private IEnumerator SpawningNextPlatformFromWaitingList(float delay, int version)
         {
             float remaining = Mathf.Max(0f, delay);
+            // Reserve only during the final warning window, so card choices can still affect the pool.
+            while (remaining > ArrivalLeadSeconds || m_IsPaused)
+            {
+                yield return null;
+                if (version != m_SpawnVersion) yield break;
+                if (!m_IsPaused) remaining -= Time.deltaTime;
+            }
+
+            SelectNextPlatformInternal(out PlatformConfig nextConfig, out MinionUnitConfig landingMinion);
+            if (nextConfig == null)
+            {
+                Debug.LogWarning("No available platform in pool!");
+                m_IsSpawningNextPlatform = false;
+                m_SpawnCoroutine = null;
+                yield break;
+            }
+
+            // Only this coroutine dequeues. Prepare the head while inactive so its first visible
+            // frame uses exactly the side, sprite geometry and speed announced to the HUD.
+            Platform2D incoming = m_Pools[nextConfig.BaseInfo.Id].Peek();
+            Vector2 start = PlatformUtility.GetStartingSpawnHorizontalPosition(
+                m_Config.SpawnHorizontalDistanceFromPost, m_LastContactPoint);
+            incoming.ConfigureMinionLanding(landingMinion, m_MinionEncounter.RunGeneration);
+            incoming.StartMove(start);
+            m_IncomingPlatform = incoming;
+            m_BattleCamera = Camera.main;
+            if (m_BattleCamera != null)
+            {
+                float travel = incoming.SecondsUntilScreenEdge(m_BattleCamera, incoming.ArrivalBounds);
+                remaining = Mathf.Max(remaining, ArrivalLeadSeconds - Mathf.Max(0f, travel));
+            }
+
+            m_ArrivalWaitRemaining = Mathf.Max(0f, remaining);
             do
             {
                 yield return null;
                 if (version != m_SpawnVersion) yield break;
-                if (m_IsBoostActive || m_IsResetting)
+                if (!m_IsPaused)
                 {
-                    m_IsSpawningNextPlatform = false;
-                    m_SpawnCoroutine = null;
-                    yield break;
+                    m_ArrivalWaitRemaining = Mathf.Max(0f, m_ArrivalWaitRemaining - Time.deltaTime);
+                    start.y = m_LastContactPoint.y;
+                    incoming.transform.position = start;
                 }
-                if (!m_IsPaused) remaining -= Time.deltaTime;
             }
-            while (remaining > 0f || m_IsPaused);
+            while (m_ArrivalWaitRemaining > 0f || m_IsPaused);
 
             m_IsSpawningNextPlatform = false;
             m_SpawnCoroutine = null;
-            PlatformConfig nextConfig = GetWeightedRandomAvailablePlatformConfig(m_WaitingListPlatformConfigs);
-            if (nextConfig == null)
-            {
-                Debug.LogWarning("No available platform in pool!");
-                yield break;
-            }
-
-            Platform2D platform = GetFromPool(nextConfig);
-            if (platform == null) yield break;
-            platform.StartMove(PlatformUtility.GetStartingSpawnHorizontalPosition(
-                m_Config.SpawnHorizontalDistanceFromPost, m_LastContactPoint));
+            GetFromPool(nextConfig);
+            RecordPlatformAppearanceInternal(landingMinion);
             RemoveWaitingListPlatformConfigsInternal(nextConfig);
             AddGlobalSpeedRateInternal(m_Config.SpeedRateGrowthDificulityEachStack);
         }
@@ -443,6 +477,8 @@ namespace Rush
         private void CancelPendingSpawnInternal()
         {
             ++m_SpawnVersion;
+            m_IncomingPlatform = null;
+            m_ArrivalWaitRemaining = 0f;
             if (m_SpawnCoroutine != null) StopCoroutine(m_SpawnCoroutine);
             m_SpawnCoroutine = null;
             m_IsSpawningNextPlatform = false;
@@ -545,6 +581,7 @@ private void HandlePlatformBoostStart(float duration, int combo)
                 m_Pools.Add(id, pool);
             }
 
+            if (m_IncomingPlatform == platform) m_IncomingPlatform = null;
             platform.CancelBoost(false);
             platform.TouchDownCheck?.ClearBoostCheck();
             platform.TouchDownCheck?.ResetProgression();
@@ -563,6 +600,7 @@ private void HandlePlatformBoostStart(float duration, int combo)
 
         private void HandlePlatformReached(Platform2D platform)
         {
+            if (m_IncomingPlatform == platform) m_IncomingPlatform = null;
             AddTotalPlayedPlatform(1);
             m_LastContactPoint = platform.TouchDownSpot.position;
             m_StackedPlatforms.Enqueue(platform);
@@ -792,6 +830,7 @@ private void HandlePlatformBoostStart(float duration, int combo)
 
         private void ResetProgressionInternal()
         {
+            ClearMinionEncounterInternal();
             m_ProfilePerfectStreak = 0;
             m_IsResetting = true;
             try

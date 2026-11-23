@@ -75,7 +75,7 @@ namespace Rush
             if (m_ShopTabEntries != null)
                 foreach (var entry in m_ShopTabEntries) entry?.RepopulateIfVisible(OnBundleClickedInternal);
             CanvasManager.Instance.GetPanel<ShopBundleDetailPanel>()?.RefreshOfferInternal();
-            CanvasManager.Instance.GetPanel<ShopResultPanel>()?.Show(result);
+            CanvasManager.Instance.GetPanel<LootedPanel>()?.ShowReceipt(result);
         }
 
         private void OnPurchaseFailedInternal(string message)

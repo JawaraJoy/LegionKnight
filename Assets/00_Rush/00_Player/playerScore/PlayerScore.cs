@@ -62,8 +62,13 @@ namespace Rush
         private void AddPlayerExpFromHalvedScoreInternal(int score)
         {
             int halvedScoreToAdd = Mathf.FloorToInt(score / 2f + 1);
-            SetExpInternal(m_ExpFromHalvedScore + halvedScoreToAdd);
-            Player.Instance.AddPlayerExperience(halvedScoreToAdd);
+            AddAccountExperienceInternal(halvedScoreToAdd);
+        }
+        private void AddAccountExperienceInternal(int amount)
+        {
+            if (amount <= 0) return;
+            SetExpInternal(m_ExpFromHalvedScore + amount);
+            Player.Instance.AddPlayerExperience(amount);
         }
         public void AddPlayerExpFromHalvedScore(int score)
         {
@@ -72,8 +77,17 @@ namespace Rush
         private void AddScoreInternal(int score)
         {
             AddPlayerExpFromHalvedScoreInternal(score);
-            StageConfig currenStage = RushGameManager.Instance.StageManager.UsedStageConfig;
-            if (currenStage.StageMode != StageMode.Collosal) return;
+            AddRankedScoreInternal(score);
+        }
+        public void AddMinionRewards(int accountExperience, int score)
+        {
+            AddAccountExperienceInternal(accountExperience);
+            AddRankedScoreInternal(score);
+        }
+        private void AddRankedScoreInternal(int score)
+        {
+            StageConfig currentStage = RushGameManager.Instance.StageManager.UsedStageConfig;
+            if (currentStage.StageMode != StageMode.Collosal) return;
 
             m_Score += score;
             SeasonalRanks.Current?.Record(m_Score);

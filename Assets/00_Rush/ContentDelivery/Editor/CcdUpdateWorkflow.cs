@@ -141,10 +141,15 @@ namespace Rush.Editor.ContentDelivery
 
         public void PrepareCompatibleContent(string version)
         {
-            ValidateCodeInternal();
-            new CcdBuildWorkflow(version).Configure();
-            PrepareRemoteSceneInternal();
-            ValidateShapeInternal(ShapeInternal(), ReadContractInternal());
+            var fontSources = FontSources;
+            try
+            {
+                ValidateCodeInternal();
+                new CcdBuildWorkflow(version).Configure();
+                PrepareRemoteSceneInternal();
+                ValidateShapeInternal(ShapeInternal(), ReadContractInternal());
+            }
+            finally { RestoreFontSourcesInternal(fontSources); }
             Report = "Prepared compatible content " + version;
         }
 
@@ -153,10 +158,16 @@ namespace Rush.Editor.ContentDelivery
             ValidateCodeInternal();
             var settings = AddressableAssetSettingsDefaultObject.Settings;
             if (settings.OverridePlayerVersion != version) throw new InvalidOperationException("Prepare this content version first.");
-            var shape = ShapeInternal();
-            ValidateShapeInternal(shape, ReadContractInternal());
-            AddressableAssetSettings.BuildPlayerContent(out AddressablesPlayerBuildResult result);
-            if (!string.IsNullOrEmpty(result.Error)) throw new BuildFailedException(result.Error);
+            var fontSources = FontSources;
+            ShapeField shape;
+            try
+            {
+                shape = ShapeInternal();
+                ValidateShapeInternal(shape, ReadContractInternal());
+                AddressableAssetSettings.BuildPlayerContent(out AddressablesPlayerBuildResult result);
+                if (!string.IsNullOrEmpty(result.Error)) throw new BuildFailedException(result.Error);
+            }
+            finally { RestoreFontSourcesInternal(fontSources); }
             var folder = ContentPath(version);
             var catalog = Path.Combine(folder, "catalog_" + version + ".bin");
             var hash = File.ReadAllText(Path.ChangeExtension(catalog, ".hash")).Trim();
@@ -199,12 +210,42 @@ namespace Rush.Editor.ContentDelivery
             return result;
         }
 
-        public void ValidateCandidate(string version, string channel)
+        // Only an unused player family may publish its frozen baseline before an AAB exists.
+        // Compatible updates still use Publish/ValidateCandidate and require a measured real AAB.
+        public Task<string> PublishPreparedPlayerBaseline(string version, int versionCode) => PublishPreparedPlayerBaselineInternal(version, versionCode);
+        public void ValidatePreparedPlayerPublication(string version, string channel, int versionCode) => ValidatePreparedPlayerPublicationInternal(version, channel, versionCode);
+
+        private async Task<string> PublishPreparedPlayerBaselineInternal(string version, int versionCode)
+        {
+            ValidatePreparedPlayerPublicationInternal(version, Policy.Channel, versionCode);
+            var result = await new CcdBuildWorkflow(version).PublishPreparedPlayerBaseline(Policy.Channel, versionCode);
+            Directory.CreateDirectory("Logs/CCD");
+            File.WriteAllText("Logs/CCD/last-live-publication.txt", result);
+            return result;
+        }
+
+        private void ValidatePreparedPlayerPublicationInternal(string version, string channel, int versionCode)
+        {
+            ValidateCandidateInternal(version, channel, false);
+            var contract = ReadContractInternal();
+            if (version != Policy.BaselineVersion || version != contract.m_Baseline ||
+                versionCode != PlayerSettings.Android.bundleVersionCode ||
+                contract.m_CompatibilityId != "android-" + contract.m_Fingerprint.Substring(0, 12) + "-" + versionCode)
+                throw new InvalidOperationException("Pre-build publication requires the exact prepared baseline, compatibility family and player version code.");
+            if (!string.IsNullOrEmpty(contract.m_ValidatedAab) || contract.m_AabBytes != 0)
+                throw new InvalidOperationException("This player family already has a measured AAB. Use the ordinary validated publication path.");
+        }
+
+        public void ValidatePreparedContent(string version) => ValidateCandidateInternal(version, Policy.Channel, false);
+
+        public void ValidateCandidate(string version, string channel) => ValidateCandidateInternal(version, channel, true);
+
+        private void ValidateCandidateInternal(string version, string channel, bool requirePlayer)
         {
             ValidateCodeInternal();
             if (channel != Policy.Channel) throw new InvalidOperationException("Unexpected content compatibility channel.");
             var contract = ReadContractInternal();
-            if (string.IsNullOrEmpty(contract.m_ValidatedAab) || contract.m_AabBytes <= 0 || contract.m_AabBytes >= c_MaxAabBytes)
+            if (requirePlayer && (string.IsNullOrEmpty(contract.m_ValidatedAab) || contract.m_AabBytes <= 0 || contract.m_AabBytes >= c_MaxAabBytes))
                 throw new InvalidOperationException("Build and validate the initial AAB for this compatibility line before publishing content.");
             var folder = ContentPath(version);
             var candidate = JsonUtility.FromJson<CandidateField>(File.ReadAllText(Path.Combine(Path.GetDirectoryName(folder), "candidate.json")));
@@ -220,7 +261,7 @@ namespace Rush.Editor.ContentDelivery
                 throw new InvalidOperationException("Compatible content contains local bundle dependencies. Shared and content bundles must be remote.");
         }
 
-        public async Task ValidateChannelHistory(string version)
+        public async Task ValidateChannelHistory(string version, bool requireNewChannel = false)
         {
             var next = ContentReleaseManifest.Parse(File.ReadAllText(Path.Combine(ContentPath(version), "content.json")));
             using var request = UnityWebRequest.Get(Policy.ManifestUrl);
@@ -235,6 +276,7 @@ namespace Rush.Editor.ContentDelivery
             finally { EditorApplication.update -= pump; }
             if (request.responseCode == (long)HttpStatusCode.NotFound) return;
             if (request.result != UnityWebRequest.Result.Success) throw new IOException("Cannot verify current channel history: " + request.error);
+            if (requireNewChannel) throw new InvalidOperationException("A new prepared player baseline requires an unused compatibility channel.");
             var previous = ContentReleaseManifest.Parse(request.downloadHandler.text);
             if (previous == null || !previous.Matches(Policy) || !next.RetainsHeroes(previous))
                 throw new InvalidOperationException("The channel update would remove published hero IDs or replace another compatibility line.");
@@ -251,7 +293,7 @@ namespace Rush.Editor.ContentDelivery
         public void RecordPlayerBuild(string path)
         {
             var bytes = new FileInfo(path).Length;
-            if (bytes >= c_MaxAabBytes) throw new BuildFailedException("AetherJump AAB must be below 100,000,000 bytes. Actual=" + bytes);
+            if (bytes <= 0 || bytes >= c_MaxAabBytes) throw new BuildFailedException("AetherJump AAB must be below 100,000,000 bytes. Actual=" + bytes);
             var contract = ReadContractInternal();
             contract.m_ValidatedAab = Path.GetFullPath(path);
             contract.m_AabBytes = bytes;
@@ -320,6 +362,25 @@ namespace Rush.Editor.ContentDelivery
 
         private string[] EntryPathsInternal() => AddressableAssetSettingsDefaultObject.Settings.groups.Where(g => g != null)
             .SelectMany(g => g.entries).Select(e => e.AssetPath).Where(p => p.StartsWith("Assets/")).Distinct().OrderBy(p => p).ToArray();
+        // TMP can persist dynamic glyph caches while scenes are inspected or content is built.
+        // Restore source bytes before calculating the candidate dependency hash.
+        private Dictionary<string, byte[]> FontSources => AssetDatabase.FindAssets("t:TMP_FontAsset", new[] { "Assets" })
+            .Select(AssetDatabase.GUIDToAssetPath).Where(File.Exists).ToDictionary(path => path, File.ReadAllBytes);
+
+        internal Dictionary<string, byte[]> SourceFonts => FontSources;
+
+        internal void RestoreSourceFonts(Dictionary<string, byte[]> sources) => RestoreFontSourcesInternal(sources);
+
+        private void RestoreFontSourcesInternal(Dictionary<string, byte[]> sources)
+        {
+            foreach (var source in sources)
+            {
+                if (File.Exists(source.Key) && File.ReadAllBytes(source.Key).SequenceEqual(source.Value)) continue;
+                File.WriteAllBytes(source.Key, source.Value);
+                AssetDatabase.ImportAsset(source.Key, ImportAssetOptions.ForceUpdate);
+            }
+        }
+
         private string DependencyHashInternal()
         {
             var entries = AddressableAssetSettingsDefaultObject.Settings.groups.Where(g => g != null).SelectMany(g => g.entries)
@@ -405,12 +466,18 @@ namespace Rush.Editor.ContentDelivery
         public void OnPreprocessBuild(BuildReport report)
         {
             if (report.summary.platform == BuildTarget.Android && report.summary.outputPath.EndsWith(".aab", StringComparison.OrdinalIgnoreCase))
+            {
                 new CcdUpdateWorkflow().ValidatePlayerBuild();
+                CcdManualDelivery.Shared.Begin(report);
+            }
         }
         public void OnPostprocessBuild(BuildReport report)
         {
             if (report.summary.platform == BuildTarget.Android && report.summary.outputPath.EndsWith(".aab", StringComparison.OrdinalIgnoreCase))
+            {
                 new CcdUpdateWorkflow().RecordPlayerBuild(report.summary.outputPath);
+                CcdManualDelivery.Shared.Finish(report);
+            }
         }
     }
 }

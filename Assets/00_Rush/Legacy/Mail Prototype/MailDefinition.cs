@@ -50,7 +50,11 @@ namespace LegionKnight.Prototype
         public LootField[] Rewards => m_Rewards;
         public bool ForSpecificPlayer => m_ForSpecificPlayer;
         public bool HasExpiredDate => m_HasExpiredDate;
-        public DateTime ExpiredDate => DateTime.ParseExact(m_ExpiredDate, "dd/mm/yyyy", null);
+        public DateTime ExpiredDate => DateTime.TryParseExact(m_ExpiredDate?.Trim(), "dd/MM/yyyy",
+            System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None,
+            out var expiry) ? expiry : DateTime.MinValue;
+        internal bool IsForPlayer(string playerId) =>
+            !string.IsNullOrWhiteSpace(playerId) && string.Equals(m_PlayerId, playerId, StringComparison.Ordinal);
         public bool HasRewards()
         {
             return m_Rewards.Length > -1;

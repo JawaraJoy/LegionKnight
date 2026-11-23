@@ -7,6 +7,8 @@ namespace Rush
     {
         [SerializeField] private BossEncounterNotice m_NoticePrefab;
         private BossEncounterNotice m_Notice;
+        [SerializeField] private WaveTransitionNotice m_WaveNoticePrefab;
+        private WaveTransitionNotice m_WaveNotice;
         private static readonly Color32 s_Incoming = new(180, 78, 57, 255);
         private static readonly Color32 s_Defeated = new(52, 132, 119, 255);
         private static readonly Color32 s_Victory = new(204, 142, 51, 255);
@@ -76,9 +78,20 @@ namespace Rush
             m_Notice.transform.SetAsLastSibling();
             m_Notice.Present(title, detail, icon, tint, seconds, moment, subject);
         }
+        public void ShowWaveCleared(int clearedWave)
+        {
+            Resolve(out _, out var indicator);
+            if (indicator == null || !indicator.UsesBattleHud || !indicator.gameObject.activeInHierarchy || m_WaveNoticePrefab == null) return;
+            var host = indicator.transform.parent;
+            if (m_WaveNotice == null) m_WaveNotice = Instantiate(m_WaveNoticePrefab, host, false);
+            else if (m_WaveNotice.transform.parent != host) m_WaveNotice.transform.SetParent(host, false);
+            m_WaveNotice.Present(clearedWave, indicator, m_Notice);
+        }
+
         public void ClearNotice()
         {
             if (m_Notice != null) m_Notice.gameObject.SetActive(false);
+            if (m_WaveNotice != null) m_WaveNotice.Clear();
         }
     }
 }

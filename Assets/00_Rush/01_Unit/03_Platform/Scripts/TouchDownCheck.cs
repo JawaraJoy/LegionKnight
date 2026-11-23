@@ -10,6 +10,7 @@ namespace Rush
         [SerializeField]
         private TouchDownCheckField m_TouchDown;
         public TouchDownCheckField TouchDown => m_TouchDown;
+        public Platform2D LastTouchedPlatform => m_TouchedPlatform;
         [SerializeField] private BattleCardRunBonuses m_CardBonuses;
         public float PerfectTouchRange => m_PerfectTouchRange + (m_CardBonuses != null ? m_CardBonuses.Accuracy : 0f);
 
@@ -21,7 +22,7 @@ namespace Rush
                 return;
 
             // Ignore kalau platform ini sudah pernah di-touch sebelumnya
-            if (m_TouchedPlatform == platform)
+            if (platform.HasResolvedLanding)
             {
                 Debug.Log($"[TouchDownCheck] IGNORED - sudah pernah touch platform: {platform.name}");
                 return;
@@ -32,6 +33,7 @@ namespace Rush
             PlatformHandler platformManager = RushGameManager.Instance.StageManager.PlatformHandler;
             float globalPerfectTouchRate = platformManager.GlobalPerfectTouchRange;
             bool isPerfectLanding = PlatformUtility.IsPerfectLanding(this, platform, globalPerfectTouchRate);
+            platform.ResolveLanding(isPerfectLanding);
 
             m_TouchDown.SetIsStayPerfect(isPerfectLanding, platform.SkillContext);
             Vector2 contactPoint = platform.TouchDownSpot.position;

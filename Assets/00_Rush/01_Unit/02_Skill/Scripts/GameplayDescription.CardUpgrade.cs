@@ -112,11 +112,13 @@ namespace Rush
                     if (growth.Length > 0 && growth != value) yield return "Extra stack: " + growth;
                 }
             }
+#if UNITY_EDITOR || AETHERJUMP_ALLAIN_ANOMALIES
             else if (ability is AnomalyIncursionConfig incursion && incursion.Entity != null && incursion.Entity.DeathExplosion != null)
             {
                 string delta = BattlePowerChange(incursion.Entity.DeathExplosion.Power, current, next, oldSteps, newSteps);
                 if (delta.Length > 0) yield return "Death blast " + delta + " damage";
             }
+#endif
             else if (ability is SummonAbilityConfig summon && summon.UnitToSpawn != null && summon.UnitToSpawn.MainStats != null)
             {
                 var growth = summon.UnitToSpawn.MainStats.GetFinalStat(2) - summon.UnitToSpawn.MainStats.GetFinalStat(1);

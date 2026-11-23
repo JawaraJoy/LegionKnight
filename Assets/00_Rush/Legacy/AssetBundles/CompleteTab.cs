@@ -1,3 +1,4 @@
+using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -5,41 +6,22 @@ namespace LegionKnight
 {
     public class CompleteTab : UIView
     {
-        private DownloadContent m_DownloadContent;
-
-        private DownloadContent GetDownloadContent()
-        {
-            if (m_DownloadContent == null)
-            {
-                m_DownloadContent = UnityService.Instance.GetDownloadContent();
-            }
-            return m_DownloadContent;
-        }
-
-        [SerializeField]
-        private Button m_ContinueButton;
+        [SerializeField] private Button m_ContinueButton;
+        [SerializeField] private TextMeshProUGUI m_MetricLabel;
+        [SerializeField] private TextMeshProUGUI m_AmountText;
 
         private void Awake()
         {
             m_ContinueButton.onClick.AddListener(OnContinueButtonPressed);
         }
-        private DownloadPanel m_Panel;
-        private DownloadPanel Panel
+
+        public void ShowComplete(long downloaded)
         {
-            get
-            {
-                if (m_Panel == null)
-                {
-                    m_Panel = CanvasManager.Instance.GetPanel<DownloadPanel>();
-                }
-                return m_Panel;
-            }
+            if (m_MetricLabel != null) m_MetricLabel.text = downloaded > 0 ? "DOWNLOADED" : "GAME CONTENT";
+            if (m_AmountText != null) m_AmountText.text = downloaded > 0 ? DownloadContent.FormatAmount(downloaded) : "Up to date";
+            ShowInternal();
         }
-        private void OnContinueButtonPressed()
-        {
-            GetDownloadContent().OnContinueAfterSuccessPublic.Invoke();
-            HideInternal();
-            Panel.Hide();
-        }
+
+        private void OnContinueButtonPressed() => UnityService.Instance.GetDownloadContent().ContinueAfterSuccess();
     }
 }

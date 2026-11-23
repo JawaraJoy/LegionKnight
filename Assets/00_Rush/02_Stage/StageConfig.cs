@@ -23,6 +23,8 @@ namespace Rush
         private PlatformHandlerConfig m_PlatformHandlerConfig;
         [SerializeField]
         private EnemyWaveConfig[] m_EnemyWaveConfigs;
+        [SerializeField] private MinionPlatformScheduleConfig m_MinionPlatforms;
+        public MinionPlatformScheduleConfig MinionPlatforms => m_MinionPlatforms;
         public Sprite SplashImage => m_SplashImage;
         public VerticalBackgroundConfig VerticalBackgroundConfig => m_VerticalBackgroundConfig;
         public StageMode StageMode => m_StageMode;

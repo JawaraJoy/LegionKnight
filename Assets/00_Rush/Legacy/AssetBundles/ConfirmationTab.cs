@@ -31,8 +31,7 @@ namespace LegionKnight
         }
         private void SetDescription(long sizeDownload)
         {
-            string description = $"Additional content needs to be downloaded to continue. The download size is approximately {sizeDownload / (1024 * 1024)} MB.";
-            m_DescriptionText.text = description;
+            m_DescriptionText.text = DownloadContent.FormatAmount(sizeDownload);
         }
 
         public void ConfirDownload(long sizeDownload)

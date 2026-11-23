@@ -13,6 +13,8 @@ namespace Rush
 
         [SerializeField, MMReadOnly]
         private BeamConfig m_BeamConfig;
+        [SerializeField, Tooltip("Plasma strip whose visible width defines the piercing damage area.")]
+        private ParticleSystem m_PiercingPlasma;
         [SerializeField]
         private UnityEvent m_OnBeamStart;
         [SerializeField]
@@ -21,10 +23,20 @@ namespace Rush
         private float m_DamageTimer;
         private float m_CurrentWidth;
         private float m_CurrentBeamLength;
+        private float m_PlasmaTextureWidth;
+        private ParticleSystem.Particle[] m_PlasmaParticles;
         private Damageable m_ContactTarget;
         private bool StopsAtShotTarget => m_BeamConfig.DamageOnlyShotTarget && !m_BeamConfig.Piercing;
 
         private readonly List<RaycastHit2D> m_Hits = new(64);
+        private readonly List<Collider2D> m_PlasmaOverlaps = new();
+        private readonly HashSet<Damageable> m_PlasmaTargets = new();
+        private ContactFilter2D TargetFilter => new ContactFilter2D
+        {
+            useLayerMask = true,
+            layerMask = m_Config.TargetLayer,
+            useTriggers = Physics2D.queriesHitTriggers
+        };
 
         public override void Init(AbilityContext context, AmmoConfig config)
         {
@@ -32,6 +44,12 @@ namespace Rush
 
             m_BeamConfig = config as BeamConfig;
             m_Line = GetComponent<LineRenderer>();
+            if (m_PiercingPlasma != null && m_PlasmaParticles == null)
+            {
+                var main = m_PiercingPlasma.main;
+                m_PlasmaTextureWidth = main.startSizeXMultiplier;
+                m_PlasmaParticles = new ParticleSystem.Particle[main.maxParticles];
+            }
 
             m_Line.positionCount = 2;
             m_Line.enabled = false;
@@ -153,6 +171,25 @@ namespace Rush
         private void ApplyWidth()
         {
             m_Line.widthMultiplier = m_CurrentWidth;
+            if (m_PiercingPlasma == null || m_BeamConfig.Width <= 0f)
+                return;
+
+            var main = m_PiercingPlasma.main;
+            float textureWidth = m_PlasmaTextureWidth * (m_CurrentWidth / m_BeamConfig.Width);
+            if (main.startSizeXMultiplier == textureWidth)
+                return;
+
+            main.startSizeXMultiplier = textureWidth;
+            // The emission setting affects new particles. Resize live atlas frames during the expansion too.
+            int count = m_PiercingPlasma.GetParticles(m_PlasmaParticles);
+            for (int i = 0; i < count; i++)
+            {
+                Vector3 size = m_PlasmaParticles[i].startSize3D;
+                size.x = textureWidth;
+                m_PlasmaParticles[i].startSize3D = size;
+            }
+            if (count != 0)
+                m_PiercingPlasma.SetParticles(m_PlasmaParticles, count);
         }
 
         private void UpdateTextureScale()
@@ -181,6 +218,12 @@ namespace Rush
                 return;
             }
 
+            if (m_PiercingPlasma != null && m_BeamConfig.Piercing && !m_BeamConfig.DamageOnlyShotTarget)
+            {
+                ApplyPlasmaDamageInternal();
+                return;
+            }
+
             int hitCount = RaycastHitsInternal(m_CurrentBeamLength);
             for (int i = 0; i < hitCount; i++)
             {
@@ -196,6 +239,29 @@ namespace Rush
                 ApplyBeamDamageInternal(damageable);
                 if (m_BeamConfig.DamageOnlyShotTarget || !m_BeamConfig.Piercing)
                     break;
+            }
+        }
+
+        private void ApplyPlasmaDamageInternal()
+        {
+            if (m_CurrentWidth <= 0f || m_CurrentBeamLength <= 0f)
+                return;
+
+            Vector2 direction = transform.right;
+            Vector2 center = (Vector2)transform.position + direction * (m_CurrentBeamLength * 0.5f);
+            float angle = Mathf.Atan2(direction.y, direction.x) * Mathf.Rad2Deg;
+            gameObject.scene.GetPhysicsScene2D().OverlapBox(center, new Vector2(m_CurrentBeamLength, m_CurrentWidth),
+                angle, TargetFilter, m_PlasmaOverlaps);
+
+            m_PlasmaTargets.Clear();
+            foreach (Collider2D collider in m_PlasmaOverlaps)
+            {
+                if (collider == null || !collider.TryGetComponent(out Damageable target) || !target.IsAlive ||
+                    !m_PlasmaTargets.Add(target) ||
+                    !AbilityUltility.IsTargetAllowedByTargetObject(m_AbilityContext.AbilityDeliver, target))
+                    continue;
+
+                ApplyBeamDamageInternal(target);
             }
         }
 
@@ -220,14 +286,8 @@ namespace Rush
 
         private int RaycastHitsInternal(float distance)
         {
-            var filter = new ContactFilter2D
-            {
-                useLayerMask = true,
-                layerMask = m_Config.TargetLayer,
-                useTriggers = Physics2D.queriesHitTriggers
-            };
             return gameObject.scene.GetPhysicsScene2D().Raycast(
-                transform.position, transform.right, distance, filter, m_Hits);
+                transform.position, transform.right, distance, TargetFilter, m_Hits);
         }
 
         private void ApplyBeamDamageInternal(Damageable damageable)

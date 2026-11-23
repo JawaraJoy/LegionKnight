@@ -207,8 +207,11 @@ namespace Rush
         private IEnumerator ReturningPool(Healer healer, float wait)
         {
             yield return new WaitForSeconds(wait);
+            // The manager owns this delayed routine, so its owner or healer
+            // can be destroyed before it resumes during teardown.
+            if (this == null || healer == null) yield break;
             healer.gameObject.SetActive(false);
-            healer.transform.SetParent(m_DeliverTransform);
+            healer.transform.SetParent(m_DeliverTransform != null ? m_DeliverTransform : null);
 
             m_ActiveHealer.Remove(healer);
             m_HealerPool.Enqueue(healer);

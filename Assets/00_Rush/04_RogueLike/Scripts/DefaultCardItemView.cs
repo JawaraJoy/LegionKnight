@@ -1,64 +1,43 @@
 using LegionKnight;
+using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
 namespace Rush
 {
-    /// <summary>
-    /// Satu item card di DefaultCardDeckView.
-    /// Read-only — hanya tampil icon + rarity color.
-    /// Tap → buka CardDetailView dalam mode ReadOnly.
-    /// </summary>
     public class DefaultCardItemView : UIView
     {
-        [SerializeField] private Image m_CardIcon;
-        [SerializeField] private Image m_RarityColor;
+        [SerializeField] private Image m_CardIcon, m_RarityColor;
         [SerializeField] private Button m_SelectButton;
+        [SerializeField] private TextMeshProUGUI m_Caption;
+        [SerializeField] private TMP_Text m_Copies;
+        [UnityEngine.Serialization.FormerlySerializedAs("m_Role")]
+        [SerializeField] private TMP_Text m_Rank;
+        private CardUnit m_Card;
+        private PlatformAlbum m_Album;
 
-        [SerializeField] private TMPro.TextMeshProUGUI m_Caption;
-        [SerializeField] private TMPro.TMP_Text m_Copies;
-        private CardUnit m_CardUnit;
-
-        [SerializeField] private TMPro.TMP_Text m_Role;
-        private static readonly string[] s_Roles = { "Basic", "Passive", "Ultimate", "Platform" };
-
-        public void Setup(CardUnit cardUnit, int index)
+        public void Setup(CardUnit card, PlatformAlbum album)
         {
-            m_CardUnit = cardUnit;
-            if (m_Copies != null) m_Copies.text = $"×{cardUnit.Amount:N0}";
-            if (m_Role != null) m_Role.text = index < s_Roles.Length ? s_Roles[index] : string.Empty;
-            if (m_Caption != null) m_Caption.text = $"{cardUnit.CardConfig.BaseInfo.Name}  +{cardUnit.Upgrade}";
-
-            if (m_CardIcon != null)
-                m_CardIcon.sprite = cardUnit.CardConfig.CollectibleField.Icon;
-
-            if (m_RarityColor != null)
-                m_RarityColor.color = cardUnit.CardConfig.CollectibleField.RarityConfig.Color;
-
-            m_SelectButton.onClick.RemoveListener(OnClicked);
-            m_SelectButton.onClick.AddListener(OnClicked);
+            m_Album = album;
+            DisplayInternal(card);
+            m_SelectButton.onClick.RemoveListener(InspectInternal);
+            m_SelectButton.onClick.AddListener(InspectInternal);
         }
 
-        private void OnClicked()
-        {
-            if (m_CardUnit == null) return;
+        public void Display(CardUnit card) => DisplayInternal(card);
 
-            // Buka CardDetailView dalam mode read-only
-            CanvasManager.Instance
-                .GetPanel<PreparationPanel>()
-                .CardTabView
-                .CardDetailView
-                .ShowReadOnly(m_CardUnit);
-        }
-    
-
-private void OnDestroy()
+        private void DisplayInternal(CardUnit card)
         {
-            if (m_SelectButton != null)
-            {
-                m_SelectButton.onClick.RemoveListener(OnClicked);
-            }
+            m_Card = card;
+            var config = card.CardConfig;
+            m_Copies.text = $"Copies: {card.Amount:N0}";
+            m_Rank.text = $"+{card.Upgrade}";
+            m_Caption.text = config.BaseInfo.Name;
+            m_CardIcon.sprite = config.CollectibleField.Icon;
+            m_RarityColor.color = config.CollectibleField.RarityConfig.Color;
         }
-}
+
+        private void InspectInternal() => m_Album.InspectDefaultCard(m_Card);
+    }
 }
 

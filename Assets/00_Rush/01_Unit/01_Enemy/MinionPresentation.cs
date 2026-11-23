@@ -7,9 +7,11 @@ namespace Rush
         [System.Serializable]
         private class FeedbackField
         {
+            [SerializeField] private Vector2 m_LocalCenter;
             [SerializeField] private AllainFeedbackEffect m_Arrival;
             [SerializeField] private AllainFeedbackEffect m_Defeat;
 
+            public Vector2 LocalCenter => m_LocalCenter;
             public AllainFeedbackEffect Arrival => m_Arrival;
             public AllainFeedbackEffect Defeat => m_Defeat;
         }
@@ -85,7 +87,7 @@ namespace Rush
         private void PlayEffectInternal(AllainFeedbackEffect prefab)
         {
             if (prefab == null) return;
-            Vector3 center = m_Hitbox.transform.TransformPoint(m_Hitbox.offset);
+            Vector3 center = m_Hitbox.transform.TransformPoint(Vector2.Scale(m_Feedback.LocalCenter, m_Unit.Config.UnitScale));
             var effect = Instantiate(prefab, center, Quaternion.identity);
             effect.transform.localScale = Vector3.Scale(effect.transform.localScale, m_Unit.Config.UnitScale);
             effect.Play();

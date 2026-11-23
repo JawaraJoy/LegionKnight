@@ -14,6 +14,7 @@ namespace Rush.Tests
     public class ClassicMinionRuntimeValidation : MonoBehaviour
     {
         private const float c_Timeout = 15f;
+        private const int c_SpawnCountMultiplier = 3;
         private readonly List<string> m_Checks = new();
         private readonly List<string> m_Errors = new();
         private readonly List<int> m_SingleTargetHits = new();
@@ -182,24 +183,23 @@ namespace Rush.Tests
                 && wave.BossWaveField.BossConfig == null && wave.MinionWaveFields.Length >= 3),
                 "Alternating encounters use dedicated Classic assets and no boss reference");
             CheckInternal(productionStage.EnemyWaveConfigs.SelectMany(wave => wave.MinionWaveFields).All(field => field.ThresholdToSpawn > 0
-                && field.SpawnShapeConfig != null && field.MinionConfigs.Length <= 4
-                && field.MinionConfigs.Count(config => config.name.StartsWith("Minion_Goat")) <= 1),
-                "Every batch has valid pacing and shape, at most four minions and at most one Goat");
-            int[] expectedXp = { 7, 8, 8, 9, 9, 11, 8, 11 };
+                && field.SpawnShapeConfig != null && field.MinionConfigs.Length <= 4 * c_SpawnCountMultiplier
+                && field.MinionConfigs.Count(config => config.name.StartsWith("Minion_Goat")) <= c_SpawnCountMultiplier),
+                "Every batch has valid pacing and shape, at most twelve minions and at most three Goats");
+            int[] expectedXp = { 33, 18, 43, 26, 45, 33, 59, 38 };
             int[] expectedProgress = { 60, 70, 78, 80, 74, 86, 120, 94 };
-            int[] previousSingleHits = { 37, 49, 69, 90, 107, 157, 180, 140 };
             for (int i = 0; i < productionStage.EnemyWaveConfigs.Length; i++)
             {
                 var wave = productionStage.EnemyWaveConfigs[i];
                 bool focus = i % 2 == 0;
                 CheckInternal(focus
-                    ? wave.MinionWaveFields.Length == 5 && wave.MinionWaveFields.All(field => field.MinionConfigs.Length == 1)
-                    : wave.MinionWaveFields.Length == 3 && wave.MinionWaveFields.All(field => field.MinionConfigs.Length >= 2
-                        && field.MinionConfigs.Length <= 4 && field.MinionConfigs.All(config => config.name.EndsWith("_ClassicSwarm"))),
-                    "Wave alternates between single-target duels and AoE groups: " + (i + 1));
+                    ? wave.MinionWaveFields.Length == 5 && wave.MinionWaveFields.All(field => field.MinionConfigs.Length == c_SpawnCountMultiplier)
+                    : wave.MinionWaveFields.Length == 3 && wave.MinionWaveFields.All(field => field.MinionConfigs.Length >= 2 * c_SpawnCountMultiplier
+                        && field.MinionConfigs.Length <= 4 * c_SpawnCountMultiplier && field.MinionConfigs.All(config => config.name.EndsWith("_ClassicSwarm"))),
+                    "Wave alternates between small sturdy groups and larger AoE groups: " + (i + 1));
                 CheckInternal(wave.MinionWaveFields.Sum(field => field.MinionConfigs.Sum(config => config.ExpReward)) == expectedXp[i]
                     && wave.RestThreshold + wave.MinionWaveFields.Sum(field => field.ThresholdToSpawn) == expectedProgress[i],
-                    "Wave keeps its previous XP and platform progression budget: " + (i + 1));
+                    "Wave awards full minion XP and keeps its platform progression budget: " + (i + 1));
             }
             var variants = productionStage.EnemyWaveConfigs.SelectMany(wave => wave.MinionWaveFields).SelectMany(field => field.MinionConfigs)
                 .Where(config => config.name.EndsWith("_ClassicSturdy")).Distinct().ToArray();
@@ -255,6 +255,7 @@ namespace Rush.Tests
                     "Rest creates no enemies or early completion: wave cycle " + (cycle + 1));
                 int expected = 0;
                 int singleHits = 0;
+                int originalSingleHits = 0;
                 int idealAreaHits = 0;
                 for (int batch = 0; batch < production.MinionWaveFields.Length; batch++)
                 {
@@ -281,6 +282,13 @@ namespace Rush.Tests
                             "Caelis single-target damage resolves against the spawned minion: " + unit.Config.name);
                         shots.Add(Mathf.CeilToInt((float)target.MaxHealth / hitDamage));
                     }
+                    foreach (var originalConfig in field.MinionConfigs.Take(field.MinionConfigs.Length / c_SpawnCountMultiplier))
+                    {
+                        var originalUnit = m_Handler.GetActiveEnemies().First(unit => !previous.Contains(unit) && unit.Config == originalConfig);
+                        originalUnit.HasBind(out Damageable originalTarget);
+                        int originalDamage = DamageUtility.CalculateRawDamage(referenceAttacker, originalTarget);
+                        originalSingleHits += Mathf.CeilToInt((float)originalTarget.MaxHealth / originalDamage);
+                    }
                     singleHits += shots.Sum();
                     idealAreaHits += shots.Max();
                     foreach (var unit in m_Handler.GetActiveEnemies()) observed.Add(unit.Config.name.Replace("_ClassicSturdy", "").Replace("_ClassicSwarm", ""));
@@ -291,9 +299,8 @@ namespace Rush.Tests
                 yield return WaitInternal(() => Pending.Count == 0, "Production Classic batch initialization: wave cycle " + (cycle + 1));
                 CheckInternal(m_Handler.GetActiveEnemies().Count > 0 && m_Handler.GetActiveEnemies().All(unit => unit.Config is MinionUnitConfig),
                     "All active production Classic enemies are minions: wave cycle " + (cycle + 1));
-                if (cycle < productionWaves.Length)
-                    CheckInternal(singleHits <= previousSingleHits[cycle], "Single-target hit budget does not exceed the prior wave composition: " + (cycle + 1));
-                CheckInternal(cycle % 2 == 0 ? singleHits == idealAreaHits : singleHits >= idealAreaHits * 1.5f,
+                CheckInternal(singleHits == originalSingleHits * c_SpawnCountMultiplier, "Single-target hit budget triples the original composition at the same current stats: " + (cycle + 1));
+                CheckInternal(cycle % 2 == 0 ? singleHits == idealAreaHits * c_SpawnCountMultiplier : singleHits >= idealAreaHits * 1.5f * c_SpawnCountMultiplier,
                     "Damage profile reflects the intended single-target or AoE encounter: cycle " + (cycle + 1));
                 m_SingleTargetHits.Add(singleHits);
                 m_IdealAreaHits.Add(idealAreaHits);
@@ -305,8 +312,8 @@ namespace Rush.Tests
                 "Minion_Rose", "Minion_Rose Corrison", "Minion_Goat", "Minion_LoncengBara", "Minion_BijiDuri", "Minion_PariBulan" }),
                 "All ten intended minion types including Lonceng Bara, Biji Duri and Pari Bulan activate in Classic");
             CheckInternal(productionWaves.All(wave => wave.MinionWaveFields.All(field =>
-                field.MinionConfigs.Count(config => config.name.StartsWith("Minion_PariBulan")) <= 1)),
-                "No batch stacks multiple Pari Bulan death shots");
+                field.MinionConfigs.Count(config => config.name.StartsWith("Minion_PariBulan")) <= c_SpawnCountMultiplier)),
+                "No batch stacks more than three Pari Bulan death shots");
             yield return NewMinionAbilitiesInternal();
         }
         private IEnumerator NewMinionAbilitiesInternal()

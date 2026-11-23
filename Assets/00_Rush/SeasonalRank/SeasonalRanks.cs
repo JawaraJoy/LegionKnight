@@ -14,6 +14,7 @@ namespace Rush
     {
         public string id, kind, label, state;
         public int rank, score, amount;
+        internal bool CanClaim => state == "pending" || state == "inbox";
     }
 
     [Serializable, Preserve] public sealed class PeriodStanding
@@ -197,13 +198,48 @@ namespace Rush
                 { m_Mail[row.id]=row; changed=true; }
             if(changed) Changed?.Invoke();
         }
-        internal async Task Act(string op,string id)
+        internal async Task<int> ClaimRewardAsync(string id)
         {
-            var result=await Request(new(){{"op",op},{"id",id}});
+            if (m_Owner != PlayerId || !m_Mail.TryGetValue(id, out var reward) || !reward.CanClaim)
+                return 0;
+
+            string owner = PlayerId;
+            if (reward.state == "pending")
+            {
+                // Older versions of the endpoint require delivery before crediting the wallet.
+                reward = await ChangeRewardStateAsync("send", id);
+                if (reward.state == "claimed") return 0;
+            }
+            if (owner != PlayerId) throw new OperationCanceledException();
+            reward = await ChangeRewardStateAsync("claim", id);
+            if (reward.state != "claimed")
+                throw new InvalidOperationException("Rank reward has not been confirmed.");
+            return reward.amount;
+        }
+
+        private async Task<RankReward> ChangeRewardStateAsync(string operation, string id)
+        {
+            var result = await Request(new() { ["op"] = operation, ["id"] = id });
+            var reward = result.mail?.FirstOrDefault(row => row.id == id);
+            if (reward == null) throw new InvalidOperationException("Missing rank reward receipt.");
             Merge(result.mail);
-            if(op=="claim") {
-                var iap=LegionKnight.UnityService.Instance.IAPManager;
-                if(iap!=null)await iap.RefreshRankWalletAsync();
+            return reward;
+        }
+
+        internal async void RefreshClaimedBalance()
+        {
+            try
+            {
+                var wallet = LegionKnight.UnityService.Instance.IAPManager;
+                if (wallet != null) await wallet.RefreshRankWalletAsync();
+            }
+            catch (Exception ex)
+            {
+#if UNITY_EDITOR
+                m_EditorWalletLoaded = false;
+#endif
+                m_NextMail = 0;
+                Debug.LogWarning("[Seasonal Rank] Wallet refresh: " + ex.Message);
             }
         }
     }

@@ -1,11 +1,14 @@
 using MoreMountains.Tools;
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Events;
 using Rush;
 
 namespace LegionKnight.Prototype
 {
+    internal enum RedeemCodeStatus { Redeemed, AlreadyUsed, Invalid, Expired }
+
     public partial class MailBoxProt : MonoBehaviour
     {
         [SerializeField, MMReadOnly]
@@ -24,7 +27,8 @@ namespace LegionKnight.Prototype
         [SerializeField]
         private UnityEvent<MailField> m_OnHasNewMail = new();
 
-        private TextPopUpPanel m_PopUpPanel;
+        private readonly HashSet<string> m_AnnouncedLetters = new();
+        private MailField m_RedeemingLetter;
 
         private HomePanel m_HomePanel;
         private CommonUIView m_NotifView;
@@ -45,35 +49,15 @@ namespace LegionKnight.Prototype
             }
             return m_NotifView;
         }
-        private TextPopUpPanel GetPopUpPanel()
-        {
-            if (m_PopUpPanel == null)
-            {
-                m_PopUpPanel = CanvasManager.Instance.GetPanel<TextPopUpPanel>();
-            }
-            return m_PopUpPanel;
-        }
+        private MailBoxProtPanel Inbox => CanvasManager.Instance.GetPanel<MailBoxProtPanel>();
+
         public void SetRedeemCodeInput(string set)
         {
             m_RedeemCodeInput = set;
         }
-        private void OnRedeemCodeSuccedInvoke(MailField mail)
-        {
-            m_OnRedeemCodeSucced?.Invoke(mail);
-            if (mail.State == MailState.Hide)
-            {
-                GetPopUpPanel().ShowText("Redeem Code was Success");
-            }
-            else
-            {
-                GetPopUpPanel().ShowText("Redeem Code already use");
-            }
-        }
-        private void OnRedeemCodeFailedInvoke(MailField mail)
-        {
-            m_OnReeemCodeFailed?.Invoke(mail);
-            GetPopUpPanel().ShowText("Redeem Code is Invalid or Expired");
-        }
+        private void OnRedeemCodeSuccedInvoke(MailField mail) => m_OnRedeemCodeSucced?.Invoke(mail);
+        private void OnRedeemCodeFailedInvoke(MailField mail) => m_OnReeemCodeFailed?.Invoke(mail);
+
         public MailField GetSelectedMail()
         {
             if (HasMailInternal(m_SelectedMail.Id, out MailField mail))
@@ -84,20 +68,27 @@ namespace LegionKnight.Prototype
         }
         public void Init()
         {
-            foreach (MailField m in m_Mails)
+            int newLetters = 0;
+            foreach (var mail in m_Mails)
             {
-                m.Init();
-                if (m.State == MailState.New)
+                mail.Init();
+                if (mail.State != MailState.New)
                 {
-                    OnHasNewEmail(m);
+                    m_AnnouncedLetters.Remove(mail.Definition.Id);
+                    continue;
                 }
+
+                if (m_AnnouncedLetters.Add(mail.Definition.Id) && mail != m_RedeemingLetter)
+                    newLetters++;
+                OnHasNewEmail(mail);
             }
+
+            if (newLetters > 0) Inbox.ShowNewMailNotice(newLetters);
         }
 
         private void OnHasNewEmail(MailField mail)
         {
             m_OnHasNewMail?.Invoke(mail);
-            GetPopUpPanel().ShowText("You have new Mail!");
             GetNotifView().Show();
         }
         private MailField GetMail(string id)
@@ -130,9 +121,24 @@ namespace LegionKnight.Prototype
         }
         public void TryToRedeem()
         {
-            if (HasMailInternal(m_RedeemCodeInput, out MailField mail))
+            string code = m_RedeemCodeInput?.Trim();
+            if (string.IsNullOrEmpty(code) || !HasMailInternal(code, out var mail))
             {
-                mail.TryToRedeem(m_RedeemCodeInput, OnRedeemCodeSuccedInvoke, OnRedeemCodeFailedInvoke);
+                Inbox.ShowRedeemNotice(RedeemCodeStatus.Invalid);
+                return;
+            }
+
+            m_RedeemingLetter = mail;
+            try
+            {
+                var status = mail.Redeem(code);
+                if (status == RedeemCodeStatus.Redeemed) OnRedeemCodeSuccedInvoke(mail);
+                else OnRedeemCodeFailedInvoke(mail);
+                Inbox.ShowRedeemNotice(status);
+            }
+            finally
+            {
+                m_RedeemingLetter = null;
             }
         }
     }
@@ -167,55 +173,30 @@ namespace LegionKnight.Prototype
         }
         public void TryToRedeem(string code, UnityAction<MailField> onSuccess, UnityAction<MailField> onFail)
         {
-            bool hasSpecific = m_Definition.ForSpecificPlayer;
-            string finalCode = code;
-            if (hasSpecific)
-            {
-                finalCode = $"{code}{UnityService.Instance.PlayerId}";
-            }
-            bool codeIsEqual = finalCode == GetReedemCode();
-            if (codeIsEqual)
-            {
-                onSuccess.Invoke(this);
-                if (m_State == MailState.Hide && !HasExpired())
-                {
-                    NewMailInternal();
-                }
-            }
-            else
-            {
-                onFail.Invoke(this);
-            }
+            var status = Redeem(code);
+            if (status == RedeemCodeStatus.Redeemed) onSuccess?.Invoke(this);
+            else onFail?.Invoke(this);
         }
 
-        private string GetReedemCode()
+        internal RedeemCodeStatus Redeem(string code)
         {
-            bool hasSpecific = m_Definition.ForSpecificPlayer;
-            if (hasSpecific)
-            {
-                return $"{m_Definition.Id}{UnityService.Instance.PlayerId}";
-            }
-            else
-            {
-                return m_Definition.Id;
-            }
+            if (code != m_Definition.Id ||
+                (m_Definition.ForSpecificPlayer && !m_Definition.IsForPlayer(UnityService.Instance.PlayerId)))
+                return RedeemCodeStatus.Invalid;
+            if (m_State != MailState.Hide || m_HasClaim) return RedeemCodeStatus.AlreadyUsed;
+            if (m_Definition.HasExpiredDate && DateTime.Now >= m_Definition.ExpiredDate)
+                return RedeemCodeStatus.Expired;
+
+            // Deliver a letter. Its attachment is granted by ClaimReward after the player opens it.
+            m_Definition.NewMail();
+            return RedeemCodeStatus.Redeemed;
         }
-        private bool HasExpired()
-        {
-            bool hasExpired = DateTime.Now >= m_Definition.ExpiredDate && m_Definition.HasExpiredDate;
-            return hasExpired;
-        }
+
         public void NewMail()
         {
             m_State = MailState.New;
             UpdateState();
             m_Definition.Init();
-        }
-        private void NewMailInternal()
-        {
-            m_State = MailState.New;
-            m_Definition.NewMail();
-            UpdateState();
         }
         public void HideMail()
         {

@@ -52,7 +52,7 @@ public void SetEmpty()
             m_OccupiedCard = cardUnit;
             if (m_Copies != null)
             {
-                m_Copies.text = $"×{cardUnit.Amount:N0}";
+                m_Copies.text = $"Copies: {cardUnit.Amount:N0}";
                 m_Copies.transform.parent.gameObject.SetActive(true);
             }
             if (m_SlotLabel != null) m_SlotLabel.text = $"{cardUnit.CardConfig.BaseInfo.Name}  +{cardUnit.Upgrade}";

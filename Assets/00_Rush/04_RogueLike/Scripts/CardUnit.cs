@@ -23,7 +23,10 @@ namespace Rush
         private int m_Upgrade;
         public int Upgrade => m_Upgrade;
         public bool IsMax => m_Upgrade >= MaxUpgrade;
-        public int UpgradeCost => IsMax ? 0 : 1 << m_Upgrade;
+        public int UpgradeCost => CostAtRank(m_Upgrade);
+
+        internal static int CostAtRank(int rank) =>
+            rank < 0 || rank >= MaxUpgrade ? 0 : Mathf.Max(1, 2 * rank);
         public bool CanUpgrade => IsOwned && !IsMax && m_Amount >= UpgradeCost && !m_CardConfig.IsBattlePoolOnly;
         public bool IsOwned => m_IsOwned;
         private string CollectionKey => "card.collection.v1." + m_CardConfig.BaseInfo.Id;
@@ -80,7 +83,7 @@ namespace Rush
             {
                 var state = save.GetDataValue<SavedCard>(CollectionKey);
                 if (state == null || state.upgrade != expected || expected < 0 || expected >= MaxUpgrade || m_CardConfig.IsBattlePoolOnly) return;
-                int cost = 1 << expected;
+                int cost = CostAtRank(expected);
                 if (state.copies < cost) return;
                 state.copies -= cost;
                 state.upgrade++;

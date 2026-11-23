@@ -69,9 +69,9 @@ namespace Rush
             m_View.copies.text = m_Card.IsMax ? $"{m_Card.Amount:N0} owned" : $"{m_Card.Amount:N0} owned / {m_Card.UpgradeCost:N0} needed";
             m_View.progress.maxValue = m_Card.IsMax ? 1 : m_Card.UpgradeCost;
             m_View.progress.SetValueWithoutNotify(m_Card.IsMax ? 1 : m_Card.Amount);
-            m_View.remainder.text = m_Card.IsMax ? "Maximum card upgrade reached." : m_Card.CanUpgrade ?
-                $"Copies after upgrade   {m_Card.Amount - m_Card.UpgradeCost:N0}" : $"{m_Card.UpgradeCost - m_Card.Amount:N0} more copies needed";
-            m_View.action.text = m_Card.IsMax ? "MAX +12" : $"Upgrade to +{next}";
+            m_View.remainder.text = m_Card.IsMax ? "Maximum card evolution reached." : m_Card.CanUpgrade ?
+                $"Copies after evolving   {m_Card.Amount - m_Card.UpgradeCost:N0}" : $"{m_Card.UpgradeCost - m_Card.Amount:N0} more copies needed";
+            m_View.action.text = m_Card.IsMax ? "MAX +12" :  $"Evolve to +{next}";
             m_View.upgrade.interactable = m_Card.CanUpgrade;
         }
     }

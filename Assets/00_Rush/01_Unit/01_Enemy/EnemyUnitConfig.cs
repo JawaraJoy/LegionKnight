@@ -8,7 +8,8 @@ namespace Rush
         [SerializeField]
         private LootChestDefinition m_Loot;
         [SerializeField]
-        private int m_ExpReward; // used for roguelike level up system
+        [Tooltip("Minions grant account EXP. Bosses grant roguelike EXP.")]
+        private int m_ExpReward;
         [SerializeField]
         private int m_ScoreReward; // used for score system
         public LootChestDefinition Loot => m_Loot;

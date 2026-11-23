@@ -14,6 +14,7 @@ namespace Rush
     {
         [SerializeField] private DefaultCardItemView m_ItemPrefab;
         [SerializeField] private Transform m_ItemContainer;
+        [SerializeField] private PlatformAlbum m_Album;
 
         // ── Pool ──────────────────────────────────────────────────────────────
         private readonly Queue<DefaultCardItemView> m_Pool = new();
@@ -72,7 +73,7 @@ namespace Rush
                 if (unit == null) continue;
 
                 DefaultCardItemView item = GetFromPool();
-                item.Setup(unit, m_ActiveItems.Count);
+                item.Setup(unit, m_Album);
                 item.Show();
                 m_ActiveItems.Add(item);
             }

@@ -33,6 +33,25 @@ namespace Rush
         private readonly List<LootField> m_Rewards = new();
         private readonly List<RewardPopupItem> m_GridItems = new();
 
+        internal void ShowReceipt(CollectibleResultData result)
+        {
+            if (result?.RewardsGranted != true || result.Entries.Count == 0) return;
+
+            var loots = new LootField[result.Entries.Count];
+            for (int i = 0; i < loots.Length; i++)
+            {
+                var entry = result.Entries[i];
+                var conversion = entry.WasDuplicateHero && entry.Collectible is HeroUnitConfig hero
+                    ? hero.ItemDuplicateConverter : null;
+                loots[i] = conversion?.ItemConfig != null
+                    ? new LootField(conversion.ItemConfig, conversion.Amount, 1f)
+                    : new LootField(entry.Collectible, entry.Amount, 1f);
+            }
+
+            transform.SetAsLastSibling();
+            ShowLootInternal(loots);
+        }
+
         public void ShowLoot(LootField[] loots)
         {
             ShowLootInternal(loots);

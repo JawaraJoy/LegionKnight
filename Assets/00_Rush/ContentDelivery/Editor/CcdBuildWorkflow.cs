@@ -198,28 +198,42 @@ namespace Rush.Editor.ContentDelivery
             return "Queued remote Android content build";
         }
 
-        public async Task<string> PublishContent(string compatibleChannel = null)
+        public Task<string> PublishContent(string compatibleChannel = null) =>
+            PublishContentInternal(compatibleChannel, false, 0);
+
+        internal Task<string> PublishPreparedPlayerBaseline(string compatibleChannel, int versionCode) =>
+            PublishContentInternal(compatibleChannel, true, versionCode);
+
+        private async Task<string> PublishContentInternal(string compatibleChannel, bool preparedPlayer, int versionCode)
         {
-            if (compatibleChannel != null)
-            {
-                var validation = new CcdUpdateWorkflow();
-                validation.ValidateCandidate(m_Version, compatibleChannel);
-                await validation.ValidateChannelHistory(m_Version);
-            }
+            var validation = new CcdUpdateWorkflow();
+            compatibleChannel ??= validation.Policy.Channel;
+            if (!Rush.ContentDelivery.ContentReleaseManifest.IsVersion(compatibleChannel) || compatibleChannel == m_Version)
+                throw new ArgumentException("Invalid compatible channel.");
+            if (preparedPlayer) validation.ValidatePreparedPlayerPublication(m_Version, compatibleChannel, versionCode);
+            else validation.ValidateCandidate(m_Version, compatibleChannel);
+
             CcdManagement.SetEnvironmentId(c_Environment);
             var api = CcdManagement.Instance;
             var bucketId = Guid.Parse(c_Bucket);
-            var files = new DirectoryInfo(RemoteBuildPath).GetFiles().Where(f => f.Extension == ".bundle" || f.Extension == ".bin" || f.Extension == ".json" || f.Extension == ".hash").OrderBy(f => f.Name).ToArray();
-            if (!files.Any(f => f.Name.StartsWith("catalog_"))) throw new IOException("Remote catalog is missing.");
-            // Refuse to mutate a badge already used by a shipped binary.
-            for (long page = 1; ; page++)
+            var files = new DirectoryInfo(RemoteBuildPath).GetFiles()
+                .Where(f => f.Extension == ".bundle" || f.Extension == ".bin" || f.Extension == ".json" || f.Extension == ".hash")
+                .OrderBy(f => f.Name).ToArray();
+            if (!files.Any(f => f.Name.StartsWith("catalog_", StringComparison.Ordinal))) throw new IOException("Remote catalog is missing.");
+            var badges = await BadgesInternal(bucketId);
+            var immutable = badges.SingleOrDefault(b => b.Name == m_Version);
+            var channel = badges.SingleOrDefault(b => b.Name == compatibleChannel);
+            if (immutable != null)
             {
-                var badges = await api.ListBadgesAsync(bucketId, new PageOptions { Page = page, PerPage = 100 });
-                if (badges.Any(b => b.Name == m_Version)) throw new InvalidOperationException("Badge already exists. Choose a fresh content version.");
-                if (badges.Count < 100) break;
+                // Only an explicitly prepared new player may resume the gap between assigning
+                // its immutable badge and assigning its previously unused compatibility channel.
+                if (!preparedPlayer) throw new InvalidOperationException("Badge already exists. Choose a fresh content version.");
+                return await RecoverPreparedBaselineInternal(validation, compatibleChannel, immutable, channel, files, bucketId);
             }
-            if (compatibleChannel != null && (!Rush.ContentDelivery.ContentReleaseManifest.IsVersion(compatibleChannel) || compatibleChannel == m_Version))
-                throw new ArgumentException("Invalid compatible channel.");
+            if (preparedPlayer && channel != null)
+                throw new InvalidOperationException("A prepared player requires a new compatibility channel.");
+            await validation.ValidateChannelHistory(m_Version, requireNewChannel: preparedPlayer);
+
             var entries = new List<CcdReleaseEntryCreate>();
             for (int index = 0; index < files.Length; index++)
             {
@@ -237,12 +251,67 @@ namespace Rush.Editor.ContentDelivery
                 }
             }
             var release = await api.CreateReleaseAsync(new CreateReleaseOptions(bucketId) { Entries = entries, Notes = m_Version + ": original texture quality; bootstrap AAB; preserved ARMv7 and ARM64." });
+            // Recheck after upload: another publisher must not turn this assignment into
+            // an overwrite of an immutable badge or claim a new player's channel first.
+            badges = await BadgesInternal(bucketId);
+            if (badges.Any(b => b.Name == m_Version))
+                throw new InvalidOperationException("Badge appeared during publication. Retained the existing immutable badge; retry the prepared baseline to verify it.");
+            if (preparedPlayer && badges.Any(b => b.Name == compatibleChannel))
+                throw new InvalidOperationException("The prepared player's compatibility channel appeared during publication.");
+            await validation.ValidateChannelHistory(m_Version, requireNewChannel: preparedPlayer);
             await api.AssignBadgeAsync(new AssignBadgeOptions(bucketId, m_Version, release.Releaseid));
-            if (compatibleChannel != null) await api.AssignBadgeAsync(new AssignBadgeOptions(bucketId, compatibleChannel, release.Releaseid));
-            var result = "Published release=" + release.Releaseid + " badge=" + m_Version + " channel=" + compatibleChannel + " bucket=" + c_Bucket + " files=" + files.Length + " bytes=" + files.Sum(f => f.Length);
+            await api.AssignBadgeAsync(new AssignBadgeOptions(bucketId, compatibleChannel, release.Releaseid));
+            var result = PublicationInternal(release.Releaseid, compatibleChannel, files, false);
             File.WriteAllText(c_Evidence + "/publish-status.txt", result);
             return result;
         }
+
+        private async Task<string> RecoverPreparedBaselineInternal(CcdUpdateWorkflow validation, string compatibleChannel,
+            CcdBadge immutable, CcdBadge channel, FileInfo[] files, Guid bucketId)
+        {
+            if (immutable.Releaseid == Guid.Empty || channel != null && channel.Releaseid != immutable.Releaseid)
+                throw new InvalidOperationException("An existing compatibility channel belongs to another CCD release. The immutable badge was retained.");
+            await validation.ValidateChannelHistory(m_Version);
+            var verifier = new CcdPublicVerifier();
+            var catalogUrl = validation.Policy.CatalogUrl(m_Version);
+            var baseUrl = catalogUrl.Substring(0, catalogUrl.LastIndexOf('/') + 1);
+            foreach (var file in files)
+            {
+                File.WriteAllText(c_Evidence + "/publish-status.txt", "Verifying existing immutable CCD: " + file.Name);
+                await verifier.Verify(baseUrl + Uri.EscapeDataString(file.Name), File.ReadAllBytes(file.FullName));
+            }
+            var manifest = File.ReadAllBytes(Path.Combine(RemoteBuildPath, "content.json"));
+            // The immutable badge is never reassigned. Verify its release identity again
+            // before completing only the missing channel assignment.
+            var currentBadges = await BadgesInternal(bucketId);
+            var currentImmutable = currentBadges.SingleOrDefault(b => b.Name == m_Version);
+            var currentChannel = currentBadges.SingleOrDefault(b => b.Name == compatibleChannel);
+            if (currentImmutable == null || currentImmutable.Releaseid != immutable.Releaseid ||
+                currentChannel != null && currentChannel.Releaseid != immutable.Releaseid)
+                throw new InvalidOperationException("CCD badge identity changed while verifying the prepared baseline.");
+            await validation.ValidateChannelHistory(m_Version);
+            if (currentChannel == null)
+                await CcdManagement.Instance.AssignBadgeAsync(new AssignBadgeOptions(bucketId, compatibleChannel, immutable.Releaseid));
+            await verifier.Verify(validation.Policy.ManifestUrl, manifest);
+            var result = PublicationInternal(immutable.Releaseid, compatibleChannel, files, true);
+            File.WriteAllText(c_Evidence + "/publish-status.txt", result);
+            return result;
+        }
+
+        private async Task<List<CcdBadge>> BadgesInternal(Guid bucketId)
+        {
+            var result = new List<CcdBadge>();
+            for (long page = 1; ; page++)
+            {
+                var badges = await CcdManagement.Instance.ListBadgesAsync(bucketId, new PageOptions { Page = page, PerPage = 100 });
+                result.AddRange(badges);
+                if (badges.Count < 100) return result;
+            }
+        }
+
+        private string PublicationInternal(Guid releaseId, string compatibleChannel, FileInfo[] files, bool recovered) =>
+            (recovered ? "Recovered" : "Published") + " release=" + releaseId + " badge=" + m_Version +
+            " channel=" + compatibleChannel + " bucket=" + c_Bucket + " files=" + files.Length + " bytes=" + files.Sum(f => f.Length);
     }
 }
 #endif

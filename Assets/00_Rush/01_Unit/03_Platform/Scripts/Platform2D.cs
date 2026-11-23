@@ -4,7 +4,7 @@ using UnityEngine.Events;
 
 namespace Rush
 {
-    public class Platform2D : MonoBehaviour, IUpdater, ISkill
+    public class Platform2D : MonoBehaviour, IUpdater, IFixedUpdater, ISkill
     {
         [SerializeField, MMReadOnly]
         private PlatformConfig m_PlatformConfig;
@@ -62,9 +62,10 @@ namespace Rush
         private float m_BoostElapsed;
         private float m_BoostNextTickTime;
         private float m_PostBoostElapsed;
-        private Collider2D m_PlatformCollider;
+        private Collider2D m_BoostSupportCollider;
         private Collider2D m_PlayerCollider;
-        private bool m_DidIgnoreCollision;
+        private Rigidbody2D m_PlayerRigidbody;
+        private const float c_BoostRideContactTolerance = 0.1f;
         private PlatformHandler m_Handler;
         private const float c_BoostTickInterval = 1f;
         public bool CanBoost => IsActive && m_BoostState == BoostState.Idle;
@@ -86,7 +87,53 @@ namespace Rush
         public PlatformDirection Direction => m_Direction;
         public bool IsActive => gameObject.activeInHierarchy;
 
+
+        private SpriteRenderer m_ArrivalSprite;
+
+        internal Bounds ArrivalBounds
+        {
+            get
+            {
+                if (m_ArrivalSprite == null) return new Bounds(m_Pivot.position, Vector3.zero);
+                // Renderer.bounds can be stale on pooled, inactive instances.
+                Bounds local = m_ArrivalSprite.localBounds;
+                Matrix4x4 world = m_ArrivalSprite.transform.localToWorldMatrix;
+                Vector3 x = world.MultiplyVector(Vector3.right * local.extents.x);
+                Vector3 y = world.MultiplyVector(Vector3.up * local.extents.y);
+                var size = new Vector3(Mathf.Abs(x.x) + Mathf.Abs(y.x), Mathf.Abs(x.y) + Mathf.Abs(y.y), 0f) * 2f;
+                return new Bounds(world.MultiplyPoint3x4(local.center), size);
+            }
+        }
+
+        internal float SecondsUntilScreenEdge(Camera camera, Bounds bounds)
+        {
+            bool fromLeft = m_Direction == PlatformDirection.Right;
+            Vector3 edge = bounds.center;
+            edge.x = fromLeft ? bounds.max.x : bounds.min.x;
+            float origin = camera.WorldToViewportPoint(edge).x;
+            float velocity = camera.WorldToViewportPoint(edge + transform.right * m_FinalSpeed).x - origin;
+            if (Mathf.Approximately(velocity, 0f)) return float.PositiveInfinity;
+            return ((fromLeft ? 0f : 1f) - origin) / velocity;
+        }
+
         private bool m_ReachedDestination;
+        private bool m_HasResolvedLanding;
+        public bool HasResolvedLanding => m_HasResolvedLanding;
+        public MinionUnitConfig LandingMinion { get; private set; }
+        public int MinionRunGeneration { get; private set; }
+
+        internal void ConfigureMinionLanding(MinionUnitConfig minion, int runGeneration)
+        {
+            LandingMinion = minion;
+            MinionRunGeneration = runGeneration;
+        }
+
+        public void ResolveLanding(bool isPerfect)
+        {
+            if (m_HasResolvedLanding) return;
+            m_HasResolvedLanding = true;
+            if (!isPerfect && LandingMinion != null) m_Handler?.ResolveMinionLanding(this);
+        }
 
         public UnityEvent<Unit> OnAbilityDelivered
         {
@@ -99,15 +146,17 @@ namespace Rush
         private void OnEnable()
         {
             UpdateBank.Instance.RegisterUpdateTick(gameObject, this);
+            UpdateBank.Instance.RegisterFixedUpdateTick(gameObject, this);
         }
 
-private void OnDisable()
+        private void OnDisable()
         {
             CancelBoostInternal(false);
             UpdateBank updateBank = UpdateBank.Instance;
             if (updateBank != null)
             {
                 updateBank.UnregisterUpdateTick(gameObject);
+                updateBank.UnregisterFixedUpdateTick(gameObject);
             }
         }
 
@@ -115,6 +164,7 @@ private void OnDisable()
         public void IniPlatform(PlatformConfig platformConfig)
         {
             m_PlatformConfig = platformConfig;
+            m_ArrivalSprite = m_SpriteView != null ? m_SpriteView : GetComponentInChildren<SpriteRenderer>(true);
             if (m_PersonalityVFX != null)
             {
                 var main = m_PersonalityVFX.main;
@@ -162,6 +212,7 @@ private void OnDisable()
         {
             if (m_PlatformConfig == null) return;
             m_ReachedDestination = false;
+            m_HasResolvedLanding = false;
             SetIsPausedInternal(false);
             transform.position = startPost;
 
@@ -224,7 +275,8 @@ private void OnDisable()
             if (m_Handler == null || m_Handler.IsPaused)
                 return;
 
-            TickBoost();
+            if (m_BoostState == BoostState.PostBoostDelay)
+                TickPostBoostDelay();
 
             // Gerakan horizontal hanya jalan kalau tidak sedang boost
             if (m_IsBoosting || m_IsPaused)
@@ -240,25 +292,21 @@ private void OnDisable()
             transform.Translate(move);
         }
 
-        private void TickBoost()
+        public void FixedTick()
         {
-            switch (m_BoostState)
-            {
-                case BoostState.Boosting:
-                    TickBoosting();
-                    break;
+            if (m_Handler == null || m_Handler.IsPaused || !m_IsBoosting)
+                return;
 
-                case BoostState.PostBoostDelay:
-                    TickPostBoostDelay();
-                    break;
-            }
+            TickBoosting();
         }
 
         private void TickBoosting()
         {
-            float delta = Mathf.Min(Time.deltaTime, BoostRemainingDuration);
+            float delta = Mathf.Min(Time.fixedDeltaTime, BoostRemainingDuration);
             m_BoostElapsed += delta;
-            transform.Translate(Vector3.up * m_ActiveBoostField.BoostSpeed * delta);
+            Vector3 displacement = transform.up * (m_ActiveBoostField.BoostSpeed * delta);
+            CarryBoostRiderInternal(displacement);
+            transform.position += displacement;
 
             while (m_IsBoosting && m_BoostElapsed >= m_BoostNextTickTime)
             {
@@ -271,7 +319,7 @@ private void OnDisable()
 
         private void EndBoosting()
         {
-            RestoreBoostCollisionInternal();
+            ClearBoostRiderInternal();
             if (m_Handler != null) m_Handler.SetLastContactPoint(m_TouchDownSpot.position);
             // Set the next state before events: a listener may reset or cancel the boost.
             m_PostBoostElapsed = 0f;
@@ -344,13 +392,7 @@ private void OnDisable()
             m_BoostState = BoostState.Boosting;
             StopMoveInternal();
 
-            TryGetComponent(out m_PlatformCollider);
-            RushPlayer player = RushPlayer.Instance;
-            m_PlayerCollider = null;
-            if (player != null) player.TryGetComponent(out m_PlayerCollider);
-            m_DidIgnoreCollision = m_PlatformCollider != null && m_PlayerCollider != null;
-            if (m_DidIgnoreCollision)
-                Physics2D.IgnoreCollision(m_PlatformCollider, m_PlayerCollider, true);
+            BindBoostRiderInternal();
             OnBoostStartInvoke(duration, comboCount);
         }
 
@@ -371,7 +413,7 @@ private void OnDisable()
         {
             if (m_BoostState == BoostState.Idle) return;
             bool wasBoosting = m_IsBoosting;
-            RestoreBoostCollisionInternal();
+            ClearBoostRiderInternal();
             if (m_Handler != null && m_TouchDownSpot != null)
                 m_Handler.SetLastContactPoint(m_TouchDownSpot.position);
             ResetBoostStateInternal();
@@ -379,12 +421,44 @@ private void OnDisable()
             if (m_Handler != null) m_Handler.CompleteBoost(this, spawnNextPlatform);
         }
 
-        private void RestoreBoostCollisionInternal()
+        private void BindBoostRiderInternal()
         {
-            if (m_DidIgnoreCollision && m_PlatformCollider != null && m_PlayerCollider != null)
-                Physics2D.IgnoreCollision(m_PlatformCollider, m_PlayerCollider, false);
-            m_DidIgnoreCollision = false;
-            m_PlatformCollider = null;
+            ClearBoostRiderInternal();
+            RushPlayer player = RushPlayer.Instance;
+            if (player == null || !player.TryGetComponent(out m_PlayerRigidbody)) return;
+            player.TryGetComponent(out m_PlayerCollider);
+
+            if (m_BoostSupportCollider != null) return;
+            foreach (Collider2D candidate in GetComponentsInChildren<Collider2D>())
+            {
+                if (candidate.isTrigger || !candidate.enabled) continue;
+                m_BoostSupportCollider = candidate;
+                break;
+            }
+        }
+
+        private void CarryBoostRiderInternal(Vector2 displacement)
+        {
+            if (m_PlayerRigidbody == null || m_PlayerCollider == null || m_BoostSupportCollider == null
+                || !m_PlayerCollider.enabled || !m_BoostSupportCollider.enabled
+                || !m_PlayerRigidbody.simulated || m_PlayerRigidbody.bodyType != RigidbodyType2D.Dynamic
+                || m_PlayerRigidbody.linearVelocityY > 0f)
+                return;
+
+            Bounds support = m_BoostSupportCollider.bounds;
+            Bounds rider = m_PlayerCollider.bounds;
+            float footGap = rider.min.y - support.max.y;
+            if (rider.max.x <= support.min.x || rider.min.x >= support.max.x
+                || Mathf.Abs(footGap) > c_BoostRideContactTolerance)
+                return;
+
+            // Inherit only the support displacement. Gravity, jumps and knockback remain physical.
+            m_PlayerRigidbody.position += displacement;
+        }
+
+        private void ClearBoostRiderInternal()
+        {
+            m_PlayerRigidbody = null;
             m_PlayerCollider = null;
         }
 

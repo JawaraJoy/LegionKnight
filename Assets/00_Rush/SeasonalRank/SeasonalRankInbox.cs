@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Threading.Tasks;
 using LegionKnight;
 using TMPro;
 using UnityEngine;
@@ -46,6 +45,8 @@ namespace Rush
         [SerializeField] private AudioSource m_RankRewardSound;
         [SerializeField] private AudioClip m_LetterOpenClip;
         [SerializeField] private MailField m_Mail;
+        [SerializeField] private RewardPopupPanel m_RewardsObtained;
+        [SerializeField] private ItemConfig m_Diamond;
         private readonly Dictionary<string,Button> m_Rows=new();
         private SeasonalRanks m_Ranks;
         private string m_Owner,m_RewardId,m_Error;
@@ -79,7 +80,7 @@ namespace Rush
             if(inbox&&!m_InboxWasVisible){m_Ranks.RefreshMail();m_Refresh=true;}
             m_InboxWasVisible=inbox;
             if(m_Refresh){m_Refresh=false;Rebuild();}
-            if(!m_Busy&&!m_Later&&!m_Overlay.activeSelf&&m_Pending.Length>0&&m_Mail.home.Content.activeInHierarchy&&!inbox)
+            if(!m_Busy&&!m_Later&&!m_Overlay.activeSelf&&!m_RewardsObtained.IsShown&&m_Pending.Length>0&&m_Mail.home.Content.activeInHierarchy&&!inbox)
                 Open(null);
             if(m_Overlay.activeSelf)
             {
@@ -91,8 +92,8 @@ namespace Rush
         private void Rebuild()
         {
             var rewards=m_Ranks.Mail.OrderByDescending(m=>m.id.Substring(m.id.IndexOf('_')+1)).ToArray();
-            m_Pending=rewards.Where(m=>m.state=="pending").ToArray();
-            foreach(var reward in rewards.Where(m=>m.state!="pending"))
+            m_Pending = rewards.Where(reward => reward.CanClaim).ToArray();
+            foreach (var reward in rewards)
             {
                 if(!m_Rows.TryGetValue(reward.id,out var row))
                 {
@@ -113,6 +114,7 @@ namespace Rush
         private RankReward Detail=>m_Ranks.Mail.FirstOrDefault(m=>m.id==m_RewardId);
         private void Open(string id)
         {
+            if (m_Busy) return;
             bool detail = id != null;
             bool opening = !m_Overlay.activeSelf || m_Detail != detail;
             m_Error = null;
@@ -141,9 +143,10 @@ namespace Rush
             if(!string.IsNullOrEmpty(m_Error)) m_Popup.caption.text=m_Error;
             long amount=grouped?m_Pending.Sum(m=>(long)m.amount):reward.amount;
             m_Popup.quantity.text=amount.ToString("N0")+" Diamonds";
-            m_Popup.actionText.text=m_Detail?(reward.state=="claimed"?"Claimed":string.IsNullOrEmpty(m_Error)?"Claim":"Try Again"):"Send to Inbox";
-            m_Popup.secondaryText.text=m_Detail?"Close":"Later";
-            m_Popup.action.interactable=!m_Busy&&(!m_Detail||reward.state=="inbox");
+            m_Popup.actionText.text = !reward.CanClaim ? "Claimed" :
+                !string.IsNullOrEmpty(m_Error) ? "Try Again" : grouped ? "Claim All" : "Claim";
+            m_Popup.secondaryText.text = "Close";
+            m_Popup.action.interactable = !m_Busy && reward.CanClaim;
             m_Popup.secondary.interactable=!m_Busy;
         }
         private void Close()
@@ -154,28 +157,47 @@ namespace Rush
         }
         private async void Confirm()
         {
-            if(m_Busy)return;
-            var id=m_Owner;
-            m_Error=null;m_Busy=true;m_Popup.action.interactable=false;m_Popup.secondary.interactable=false;
+            if (m_Busy || m_Owner == null || m_Owner != SeasonalRanks.PlayerId) return;
+            var rewards = m_Detail ? new[] { Detail } : m_Pending;
+            if (!rewards.Any(reward => reward?.CanClaim == true)) return;
+
+            string owner = m_Owner;
+            int received = 0;
+            m_Error = null;
+            m_Busy = true;
+            m_Popup.action.interactable = m_Popup.secondary.interactable = false;
             try
             {
-                if(m_Detail)await m_Ranks.Act("claim",m_RewardId);
-                else foreach(var reward in m_Pending.ToArray())
+                foreach (var reward in rewards)
                 {
-                    if(id!=SeasonalRanks.PlayerId)throw new OperationCanceledException();
-                    await m_Ranks.Act("send",reward.id);
+                    if (this == null || SeasonalRanks.PlayerId != owner) return;
+                    received += await m_Ranks.ClaimRewardAsync(reward.id);
                 }
-                if(this==null||id!=SeasonalRanks.PlayerId)return;
-                if(!m_Detail){m_Overlay.SetActive(false);m_Mail.inbox.Show();}
             }
-            catch(Exception ex)
+            catch (Exception ex)
             {
-                if(this!=null&&id==SeasonalRanks.PlayerId)m_Error="Connection interrupted. Tap to retry.";
-                Debug.LogWarning("[Seasonal Rank] "+ex.Message);
+                if (this != null && SeasonalRanks.PlayerId == owner)
+                    m_Error = "Connection interrupted. Tap to retry.";
+                Debug.LogWarning("[Seasonal Rank] " + ex.Message);
             }
             finally
             {
-                if(this!=null){m_Busy=false;m_Refresh=true;m_Popup.secondary.interactable=true;}
+                if (this != null)
+                {
+                    m_Busy = false;
+                    m_Refresh = true;
+                    if (SeasonalRanks.PlayerId == owner)
+                    {
+                        if (m_Error == null) m_Overlay.SetActive(false);
+                        else Render();
+                        if (received > 0)
+                        {
+                            m_RewardsObtained.transform.SetAsLastSibling();
+                            m_RewardsObtained.ShowLoot(new[] { new LootField(m_Diamond, received, 1f) });
+                            m_Ranks.RefreshClaimedBalance();
+                        }
+                    }
+                }
             }
         }
     }

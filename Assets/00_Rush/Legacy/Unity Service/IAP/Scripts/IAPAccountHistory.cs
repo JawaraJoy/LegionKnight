@@ -92,6 +92,11 @@ namespace Rush
                 CheckAccount(account);
                 if (writes.Count != 0)
                 {
+                    if (!rows.ContainsKey(c_Fence))
+                    {
+                        await player.SaveAsync(new Dictionary<string, object> { [c_Fence] = Guid.NewGuid().ToString("N") });
+                        continue;
+                    }
                     writes[c_Fence] = new SaveItem(Guid.NewGuid().ToString("N"), rows[c_Fence].WriteLock);
                     try { await player.SaveAsync(writes); }
                     catch (CloudSaveConflictException) when (attempt + 1 < c_Attempts) { continue; }
@@ -101,6 +106,28 @@ namespace Rush
                 return result;
             }
             throw new InvalidOperationException("Purchase history is busy.");
+        }
+
+        // Transfer already-earned local Diamonds into the existing account wallet. The device
+        // journals its matching debit before this call. Replaying either side cannot mint a second credit.
+        internal async Task DepositRenameFundsAsync(string account, string operation, int amount)
+        {
+            if (amount <= 0 || amount > PlayerNameRegistry.PaidCost) throw new ArgumentOutOfRangeException(nameof(amount));
+            m_PlayerId = account;
+            string receipt = "aj_rename_fund_" + operation;
+            await ChangeAsync(new HashSet<string> { receipt }, (rows, writes) =>
+            {
+                if (rows.TryGetValue(receipt, out var prior))
+                {
+                    if (prior.Value.GetAs<int>() != amount) throw new InvalidOperationException("Rename funding mismatch.");
+                }
+                else
+                {
+                    writes[receipt] = Write(rows, receipt, amount);
+                    writes[c_Balance] = Write(rows, c_Balance, checked(Number(rows) + amount));
+                }
+                return Task.FromResult(true);
+            });
         }
 
         internal Task RefreshBalanceAsync() => ChangeAsync(new HashSet<string>(), (rows, writes) => Task.FromResult(true));

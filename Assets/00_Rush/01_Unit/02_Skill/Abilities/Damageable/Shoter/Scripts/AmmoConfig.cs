@@ -46,6 +46,8 @@ namespace Rush
         private float m_MaxDistance = 10f;
         [SerializeField]
         protected float m_HomingTurnSpeed = 90f;
+        [SerializeField, Tooltip("Aim directly at the current homing target each tick, including immediately after retargeting.")]
+        private bool m_InstantHoming;
 
         public Ammo AmmoPrefab => m_AmmoPrefab;
         public bool LookAtTargetOnShot => m_LookAtTargetOnShot;
@@ -53,6 +55,7 @@ namespace Rush
         public TargetingMode TargetingDistributeMode => m_TargetingDistributeMode;
         public LayerMask TargetLayer => m_TargetLayer;
         public float HomingTurnSpeed => m_HomingTurnSpeed;
+        public bool InstantHoming => m_InstantHoming;
         public float Speed => m_Speed;
         public float Lifetime => m_Lifetime;
         public float MaxDistance => m_MaxDistance;

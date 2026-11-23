@@ -64,6 +64,26 @@ namespace Rush.ContentDelivery
             internal void ShowFailure(string reason) => DisplayInternal("Download Failed", reason,
                 "COMPLETED DOWNLOADS", "Saved on this device", m_WarningIcon, "Retry", false);
 
+            internal void ShowAppChecking() => DisplayInternal("Checking App Update",
+                "Checking Google Play before downloading game content…", null, null, m_CloudIcon, null, false);
+
+            internal void ShowAppDownloading()
+            {
+                DisplayInternal("Updating AetherJump", "Downloading the app update from Google Play…",
+                    "APP UPDATE", null, m_DownloadIcon, null, true);
+                m_LastAmount = m_LastTotal = -1;
+                m_LastPercent = -1;
+            }
+
+            internal void ShowAppInstalling() => DisplayInternal("Installing App Update",
+                "Google Play will restart AetherJump.\nGame content will be checked after restart.", null, null, m_CloudIcon, null, false);
+
+            internal void ShowAppFailure(string reason) => DisplayInternal("App Update Failed", reason,
+                null, null, m_WarningIcon, "Retry", false);
+
+            internal void ShowAppRestart() => DisplayInternal("Restart Required",
+                "Close and reopen AetherJump to finish the app update.", null, null, m_CloudIcon, "Close App", false);
+
             private void DisplayInternal(string title, string detail, string metric, string amount,
                 Sprite emblem, string action, bool downloading, bool confirmSize = false)
             {
@@ -112,6 +132,10 @@ namespace Rush.ContentDelivery
         [SerializeField] private DownloadViewField m_View = new();
         [SerializeField] private ContentUpdatePolicy m_UpdatePolicy;
         [SerializeField] private AudioSource m_FailureSound;
+        [SerializeField] private bool m_UseImmediateAppUpdate = true;
+        [SerializeField, Min(1f)] private float m_AppUpdateCheckTimeout = 30f;
+        private PlayStoreStartupPhase m_LastAppPhase;
+        private bool m_CloseAfterAppUpdate;
         private CcdContentUpdater m_Updater;
         private ContentDownloadSession m_Session;
         private Coroutine m_Routine;
@@ -125,6 +149,7 @@ namespace Rush.ContentDelivery
         private void Awake()
         {
             DontDestroyOnLoad(gameObject);
+            PlayStoreStartupCheckpoint.Shared.Reset();
             m_View.Bind(HandleActionInternal);
             FitScreenInternal();
         }
@@ -145,6 +170,7 @@ namespace Rush.ContentDelivery
 
         private void HandleActionInternal()
         {
+            if (m_CloseAfterAppUpdate) { Application.Quit(); return; }
             if (m_Retry) BeginInternal();
             else m_Accepted = true;
         }
@@ -154,12 +180,36 @@ namespace Rush.ContentDelivery
             if (m_Routine != null || m_Prepared) return;
             m_Retry = false;
             if (m_FailureSound != null) m_FailureSound.gameObject.SetActive(false);
-            m_Session = new ContentDownloadSession();
+            m_CloseAfterAppUpdate = false;
+            m_LastAppPhase = PlayStoreStartupPhase.Idle;
             m_Routine = StartCoroutine(PrepareInternal());
         }
 
         private IEnumerator PrepareInternal()
         {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            var appUpdate = new PlayStoreStartupGate(new GooglePlayStartupClient(), PlayStoreStartupCheckpoint.Shared,
+                m_UseImmediateAppUpdate, m_AppUpdateCheckTimeout, () => Time.realtimeSinceStartupAsDouble);
+            yield return appUpdate.Run(UpdateAppProgressInternal);
+            if (!appUpdate.IsReady)
+            {
+                m_Routine = null;
+                if (appUpdate.NeedsRestart)
+                {
+                    m_CloseAfterAppUpdate = true;
+                    m_View.ShowAppRestart();
+                }
+                else
+                {
+                    m_Retry = true;
+                    m_View.ShowAppFailure(appUpdate.Error);
+                    if (m_FailureSound != null) m_FailureSound.gameObject.SetActive(true);
+                }
+                yield break;
+            }
+#endif
+            // No Addressables initialization or CCD request may precede the app update decision.
+            m_Session = new ContentDownloadSession();
             m_View.ShowWaiting("Preparing AetherJump", "Checking game content…");
             yield return m_Session.Initialize();
             if (!m_Session.Succeeded) { FailInternal(m_Session.Error); yield break; }
@@ -234,6 +284,23 @@ namespace Rush.ContentDelivery
                 ? Addressables.LoadSceneAsync(m_Updater.Selection.Scene, LoadSceneMode.Single, true)
                 : Addressables.LoadSceneAsync(m_GameSceneKey, LoadSceneMode.Single, true);
             yield return m_Scene;
+        }
+
+        private void UpdateAppProgressInternal(PlayStoreStartupGate gate)
+        {
+            if (m_LastAppPhase != gate.Phase)
+            {
+                m_LastAppPhase = gate.Phase;
+                switch (gate.Phase)
+                {
+                    case PlayStoreStartupPhase.Checking: m_View.ShowAppChecking(); break;
+                    case PlayStoreStartupPhase.Updating: m_View.ShowAppDownloading(); break;
+                    case PlayStoreStartupPhase.Installing: m_View.ShowAppInstalling(); break;
+                }
+            }
+            if (gate.Phase == PlayStoreStartupPhase.Updating)
+                m_View.SetProgress(gate.DownloadedBytes, gate.TotalBytes,
+                    gate.TotalBytes > 0 ? (float)gate.DownloadedBytes / gate.TotalBytes : 0f);
         }
 
         private void UpdateProgressInternal(float progress)

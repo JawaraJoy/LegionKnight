@@ -77,7 +77,7 @@ namespace LegionKnight
         private static string DisplayName(string accountName)
         {
             int tag = accountName.LastIndexOf('#');
-            return tag > 0 && accountName.Length - tag == 5 && accountName.Substring(tag + 1).All(char.IsDigit)
+            return tag > 0 && tag < accountName.Length - 1 && accountName.Substring(tag + 1).All(char.IsDigit)
                 ? accountName.Substring(0, tag) : accountName;
         }
 
@@ -87,11 +87,16 @@ namespace LegionKnight
             {
                 var service = AuthenticationService.Instance;
                 if (!service.IsAuthorized) return;
-                var name = await service.GetPlayerNameAsync(false);
-                if (!this || !service.IsAuthorized) return;
-                if (string.IsNullOrEmpty(name) && IsValidPlayerName(m_PlayerName))
-                    name = await service.UpdatePlayerNameAsync(m_PlayerName);
-                if (this && !string.IsNullOrEmpty(name)) ApplyPlayerName(DisplayName(name));
+                string playerId = service.PlayerId;
+                string name;
+                try { name = await Rush.PlayerNameRegistry.SyncAsync(m_PlayerName); }
+                catch (Exception)
+                {
+                    if (!this || service.PlayerId != playerId || !service.IsAuthorized) return;
+                    name = await service.GetPlayerNameAsync(false);
+                }
+                if (this && service.IsAuthorized && service.PlayerId == playerId && !string.IsNullOrEmpty(name))
+                    ApplyPlayerName(DisplayName(name));
             }
             catch (Exception ex) { Debug.LogWarning($"Player name sync unavailable: {ex.Message}"); }
         }
@@ -102,12 +107,7 @@ namespace LegionKnight
             catch (Exception ex) { Debug.LogWarning($"Rename failed: {ex.Message}"); }
         }
 
-        public Task RenamePlayerAsync(string name) => RenamePlayerAsync(name, candidate =>
-        {
-            var service = AuthenticationService.Instance;
-            if (!service.IsAuthorized) throw new InvalidOperationException("Sign in to change your name.");
-            return service.UpdatePlayerNameAsync(candidate);
-        });
+        public Task RenamePlayerAsync(string name) => RenamePlayerAsync(name, Rush.PlayerNameRegistry.RenameAsync);
 
         internal async Task RenamePlayerAsync(string name, Func<string, Task<string>> submit)
         {

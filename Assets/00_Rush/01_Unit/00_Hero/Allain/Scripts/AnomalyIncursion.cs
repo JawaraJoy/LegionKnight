@@ -1,3 +1,4 @@
+#if UNITY_EDITOR || AETHERJUMP_ALLAIN_ANOMALIES
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -35,3 +36,4 @@ namespace Rush
         }
     }
 }
+#endif

@@ -1,4 +1,4 @@
-﻿using UnityEngine;
+using UnityEngine;
 using UnityEngine.UI;
 using TMPro;
 using LegionKnight;
@@ -152,6 +152,12 @@ namespace Rush
             if (banner != Manager.ActiveBanner)
                 Manager.SelectBanner(banner);
             RefreshViewInternal();
+        }
+
+        public void BrowseBanner(int direction)
+        {
+            if (IsShown && (direction == -1 || direction == 1))
+                SelectAdjacentInternal(direction);
         }
 
         private void OnPreviousBannerInternal() => SelectAdjacentInternal(-1);

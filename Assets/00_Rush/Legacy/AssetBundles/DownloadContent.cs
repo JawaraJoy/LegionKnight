@@ -1,3 +1,4 @@
+using System;
 using System.Collections;
 using Rush.ContentDelivery;
 using UnityEngine;
@@ -22,6 +23,9 @@ namespace LegionKnight
         private bool? m_UserDecision;
         private Coroutine m_Routine;
         private bool m_Running;
+        private bool m_CanRetry;
+        private bool m_CanContinue;
+        private long m_ApprovedBytes;
         private ContentDownloadSession m_Session;
         public UnityEvent OnContinueAfterSuccessPublic => OnContinueAfterSuccess;
         private DownloadPanel Panel => CanvasManager.Instance.GetPanel<DownloadPanel>();
@@ -30,23 +34,39 @@ namespace LegionKnight
         private CompleteTab CompleteTab => Panel.GetBinding<CompleteTab>();
         private FailTab FailTab => Panel.GetBinding<FailTab>();
 
-        public void Init() => BeginInternal();
+        public void Init() => BeginInternal(false);
+        public void Retry()
+        {
+            if (m_CanRetry) BeginInternal(true);
+        }
+        public void ContinueAfterSuccess()
+        {
+            if (!m_CanContinue) return;
+            m_CanContinue = false;
+            OnContinueAfterSuccessInvoke();
+            CompleteTab.Hide();
+            Panel.Hide();
+        }
         public void Confirm() => m_UserDecision = true;
         public void Cancel() => m_UserDecision = false;
 
-        private void BeginInternal()
+        private void BeginInternal(bool retry)
         {
             if (m_Running) return;
             m_Running = true;
+            m_CanRetry = false;
+            m_CanContinue = false;
+            if (!retry) m_ApprovedBytes = 0;
             m_Session = new ContentDownloadSession();
-            m_Routine = StartCoroutine(ProcessInternal());
+            m_Routine = StartCoroutine(ProcessInternal(retry));
         }
 
-        private IEnumerator ProcessInternal()
+        private IEnumerator ProcessInternal(bool retry)
         {
             try
             {
                 HideAllTabsInternal();
+                if (retry) ProgressTab.ShowChecking();
                 OnInitInvoke();
                 yield return m_Session.Initialize();
                 if (!m_Session.Succeeded) { ShowFailInternal(m_Session.Error); yield break; }
@@ -56,14 +76,22 @@ namespace LegionKnight
                 if (!m_Session.Succeeded) { ShowFailInternal(m_Session.Error); yield break; }
                 if (m_Session.RequiredBytes > 0)
                 {
-                    m_UserDecision = null;
+                    long required = m_Session.RequiredBytes;
+                    OnSizeFoundInvoke(required);
+                    if (required > m_ApprovedBytes)
+                    {
+                        ProgressTab.Hide();
+                        m_UserDecision = null;
+                        Panel.Show();
+                        ConfirmTab.ConfirDownload(required);
+                        OnShowConfirmationInvoke();
+                        yield return new WaitUntil(() => m_UserDecision.HasValue);
+                        if (m_UserDecision == false) { ShowFailInternal("Download canceled."); yield break; }
+                        m_ApprovedBytes = required;
+                    }
+                    ConfirmTab.Hide();
                     Panel.Show();
-                    OnSizeFoundInvoke(m_Session.RequiredBytes);
-                    ConfirmTab.ConfirDownload(m_Session.RequiredBytes);
-                    OnShowConfirmationInvoke();
-                    yield return new WaitUntil(() => m_UserDecision.HasValue);
-                    if (m_UserDecision == false) { ShowFailInternal("Download canceled."); yield break; }
-                    Panel.Show();
+                    ProgressTab.SetDownloadProgress(0, required, 0f);
                     ProgressTab.Show();
                     OnShowProgressInvoke();
                     yield return m_Session.Download(m_Label, UpdateProgressInternal);
@@ -73,7 +101,8 @@ namespace LegionKnight
                 // A download is validated by the cache-size check. Do not eagerly load every asset.
                 HideAllTabsInternal();
                 Panel.Show();
-                CompleteTab.Show();
+                m_CanContinue = true;
+                CompleteTab.ShowComplete(m_Session.DownloadedBytes);
                 OnShowSuccessInvoke();
             }
             finally { m_Running = false; m_Routine = null; }
@@ -81,7 +110,7 @@ namespace LegionKnight
 
         private void UpdateProgressInternal(float value)
         {
-            ProgressTab.SetProgress(value);
+            ProgressTab.SetDownloadProgress(m_Session.DownloadedBytes, m_Session.TotalBytes, value);
             OnProgressInvoke(value);
         }
         private void HideAllTabsInternal()
@@ -90,7 +119,10 @@ namespace LegionKnight
         }
         private void ShowFailInternal(string message)
         {
-            HideAllTabsInternal(); Panel.Show(); FailTab.Show();
+            HideAllTabsInternal();
+            m_CanRetry = true;
+            Panel.Show();
+            FailTab.ShowFailure(message);
             OnLogInvoke(message); OnShowFailInvoke();
         }
         private void OnDisable()
@@ -98,7 +130,24 @@ namespace LegionKnight
             if (m_Routine != null) StopCoroutine(m_Routine);
             m_Routine = null;
             m_Running = false;
+            m_CanRetry = false;
+            m_CanContinue = false;
         }
+
+        internal static string FormatAmount(long bytes)
+        {
+            if (bytes >= c_BytesPerMb) return FormattableString.Invariant($"{bytes / c_BytesPerMb:F1} MB");
+            if (bytes >= c_BytesPerKb) return FormattableString.Invariant($"{bytes / c_BytesPerKb:F1} KB");
+            return FormattableString.Invariant($"{bytes} B");
+        }
+
+        internal static string FormatTransfer(long downloaded, long total) => total >= c_BytesPerMb
+            ? FormattableString.Invariant($"{downloaded / c_BytesPerMb:F1} / {total / c_BytesPerMb:F1} MB")
+            : $"{FormatAmount(downloaded)} / {FormatAmount(total)}";
+
+        private const double c_BytesPerMb = 1000000d;
+        private const double c_BytesPerKb = 1000d;
+        private void OnContinueAfterSuccessInvoke() => OnContinueAfterSuccess?.Invoke();
         private void OnInitInvoke() => OnInit?.Invoke();
         private void OnShowConfirmationInvoke() => OnShowConfirmation?.Invoke();
         private void OnShowProgressInvoke() => OnShowProgress?.Invoke();

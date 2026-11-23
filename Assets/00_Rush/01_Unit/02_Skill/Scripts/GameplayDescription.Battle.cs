@@ -232,12 +232,14 @@ namespace Rush
                 string stat = BattleModifier(modifier, level);
                 if (stat.Length > 0) yield return stat.TrimEnd('.');
             }
+#if UNITY_EDITOR || AETHERJUMP_ALLAIN_ANOMALIES
             else if (ability is AnomalyIncursionConfig incursion && incursion.Entity != null)
             {
                 yield return "Summon " + incursion.Entity.Count + " entities";
                 if (incursion.Entity.DeathExplosion != null)
                     yield return "Death blast: " + Power(incursion.Entity.DeathExplosion.Power, level) + " damage";
             }
+#endif
             else if (ability is SummonAbilityConfig summon)
             {
                 int count = summon.SpawnSetup == null ? 1 : Mathf.Max(1, summon.SpawnSetup.BurstCount);

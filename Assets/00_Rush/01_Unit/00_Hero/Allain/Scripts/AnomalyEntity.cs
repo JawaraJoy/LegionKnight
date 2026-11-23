@@ -1,3 +1,4 @@
+#if UNITY_EDITOR || AETHERJUMP_ALLAIN_ANOMALIES
 using UnityEngine;
 
 namespace Rush
@@ -55,3 +56,4 @@ namespace Rush
         }
     }
 }
+#endif

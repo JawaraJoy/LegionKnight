@@ -22,6 +22,10 @@ namespace Rush
         [SerializeField] private RectTransform m_CompactViewport;
         [SerializeField, Range(0f, 1f)] private float m_ExpandedBottom = .015f;
         [SerializeField] private GameObject m_BrowseButton;
+        [SerializeField] private AlbumCardDetails m_Details;
+        [SerializeField] private CardUpgradeView m_Upgrade;
+        [SerializeField] private GameObject m_SelectionFooter;
+        [SerializeField] private TMP_Text m_SelectionName;
         private const int c_BrowseSlot = -2;
         private CardDeck m_Deck;
         private HeroesCollection m_Heroes;
@@ -69,14 +73,66 @@ namespace Rush
             FilterInternal(m_Filter, false);
         }
 
+        public void SelectForDetails(CardUnit card)
+        {
+            if (card == null || !card.IsOwned || m_Slot == -1) return;
+            SetSelectionInternal(card);
+            m_SelectionName.text = card.CardConfig.BaseInfo.Name;
+            RefreshCollectionLayoutInternal();
+        }
+
+        public void InspectSelection()
+        {
+            if (m_Selected != null) m_Deck.SelectStandbyCardConfig(m_Selected.CardConfig);
+        }
+
+        public void InspectDefaultCard(CardUnit card)
+        {
+            if (card == null) return;
+            m_Selected = card;
+            m_Tab.CardDetailView.ShowReadOnly(card);
+            RenderDetailsInternal();
+        }
+
+        public void CloseDetails()
+        {
+            if (m_Slot >= 0 && m_Selected?.IsAdded == true) ShowDeckInternal();
+            else m_Tab.CardDetailView.Hide();
+        }
+
+        public void PreviewUpgrade()
+        {
+            if (m_Selected?.CanUpgrade == true) m_Upgrade.Display(m_Selected, m_Deck);
+        }
+
+        private void RenderDetailsInternal()
+        {
+            if (m_Selected == null) return;
+            string context = m_Slot == -1 ? m_Heroes.UsedHero.BaseInfo.Name + "  /  Hero Default Card" :
+                Browsing ? "Card Collection" : $"Custom Slot {m_Slot + 1}";
+            m_Details.Display(m_Selected, m_Slot >= 0, context);
+        }
+
+        private void ReleaseSelectionInternal()
+        {
+            if (m_Selected != null && !m_Selected.IsAdded) m_Selected.AssignSlot(-1);
+            m_Selected = null;
+        }
+
         public void CloseCollection() => ShowDeckInternal();
-        public void SetFilter(int index) => FilterInternal(index, true);
+        public void SetFilter(int index)
+        {
+            ReleaseSelectionInternal();
+            RefreshSelectionInternal();
+            RefreshCollectionLayoutInternal();
+            FilterInternal(index, true);
+        }
 
         public void OpenCollection()
         {
+            ReleaseSelectionInternal();
             m_Slot = c_BrowseSlot;
-            m_Selected = null;
-            m_Destination.text = "Choose a card to inspect or upgrade.";
+            m_Destination.text = "Choose a card to inspect or evolve.";
             m_CardListInput.interactable = m_CardListInput.blocksRaycasts = true;
             SetPageInternal(false);
             m_Tab.CardDetailView.Hide();
@@ -86,7 +142,7 @@ namespace Rush
         public void OpenSlot(int index, CardUnit card)
         {
             if (index < 0 || index >= m_Deck.GetMaxUsedCardCount()) return;
-            m_Selected = null;
+            ReleaseSelectionInternal();
             m_Slot = index;
             m_Destination.text = card == null ? "Choose a card for Custom Slot " + (index + 1) : "Manage Custom Slot " + (index + 1);
             m_CardListInput.interactable = m_CardListInput.blocksRaycasts = card == null;
@@ -126,10 +182,12 @@ namespace Rush
             bool detailShown = m_Tab.CardDetailView.IsShown;
             if (m_BrowseButton != null)
                 m_BrowseButton.SetActive(m_Slot == -1 && !detailShown);
+            bool footer = m_Selected != null && m_Slot != -1 && !detailShown;
+            m_SelectionFooter.SetActive(footer);
             if (m_Slot == -1) return;
 
             var viewport = m_CollectionScroll.viewport;
-            float bottom = detailShown ? m_CompactViewport.anchorMin.y : m_ExpandedBottom;
+            float bottom = footer ? m_CompactViewport.anchorMin.y : m_ExpandedBottom;
             if (Mathf.Approximately(viewport.anchorMin.y, bottom)) return;
 
             m_CollectionScroll.StopMovement();
@@ -149,17 +207,26 @@ namespace Rush
             RefreshCollectionLayoutInternal();
             m_HeroDeck.SetActive(deck);
             m_Cover.SetActive(deck);
-            m_Custom.SetActive(deck);
+            var custom = (RectTransform)m_Custom.transform;
+            custom.anchorMin = new Vector2(0f, deck ? .10f : .77f);
+            custom.anchorMax = new Vector2(1f, deck ? .50f : .90f);
+            m_Custom.SetActive(true);
             m_DeckCount.gameObject.SetActive(deck);
             m_CollectionClose.SetActive(!deck);
             m_Title.text = deck ? "Hero Default Cards" : "Card Collection";
-            m_Title.rectTransform.anchorMin = new Vector2(.035f, deck ? .735f : .90f);
-            m_Title.rectTransform.anchorMax = new Vector2(.83f, deck ? .81f : .99f);
+            m_Title.rectTransform.anchorMin = new Vector2(.035f, deck ? .825f : .91f);
+            m_Title.rectTransform.anchorMax = new Vector2(.83f, deck ? .90f : .985f);
         }
 
         private void OnCardSelectedInternal(CardUnit card)
         {
             if (m_Slot == -1 || card == null) return;
+            SetSelectionInternal(card);
+            RenderDetailsInternal();
+        }
+
+        private void SetSelectionInternal(CardUnit card)
+        {
             if (m_Selected != null && m_Selected != card && !m_Selected.IsAdded) m_Selected.AssignSlot(-1);
             m_Selected = card;
             m_WasEquipped = card.IsAdded;
@@ -176,7 +243,9 @@ namespace Rush
         private void OnStockChangedInternal(CardUnit card)
         {
             m_CardsChanged = true;
-            if (m_Selected == card && !card.IsOwned) ShowDeckInternal();
+            if (m_Selected != card) return;
+            if (!card.IsOwned) ShowDeckInternal();
+            else if (m_Tab.CardDetailView.IsShown) RenderDetailsInternal();
         }
 
         private void OnSlotsChangedInternal(List<CardUnit> cards)
@@ -201,7 +270,11 @@ namespace Rush
                 if (visible)
                 {
                     view.Init(unit);
-                    if (view.TryGetComponent(out AlbumCardCaption caption)) caption.Display(unit);
+                    if (view.TryGetComponent(out AlbumCardCaption caption))
+                    {
+                        caption.Display(unit, this);
+                        caption.SetSelected(m_Selected?.CardConfig);
+                    }
                     view.Show();
                 }
                 child.gameObject.SetActive(visible);

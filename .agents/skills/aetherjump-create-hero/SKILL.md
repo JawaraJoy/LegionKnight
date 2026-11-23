@@ -21,7 +21,7 @@ Mulai dari rarity yang dipilih pengguna. Saat menyusun blueprint atau merevisi a
 
 | Aspek | Epic | Legendary |
 |---|---|---|
-| Siluet dan kostum | Gunakan Caelis atau Liura sebagai acuan. Utamakan satu aksen yang mudah dikenali, potongan pakaian sederhana, dan ornamen pendamping yang tenang. | Buat siluet yang lebih menonjol lewat senjata, kostum, atau properti khas yang terlihat pada portrait dan chibi. Beri detail paling banyak pada bagian yang dipakai hero saat beraksi. |
+| Siluet dan kostum | Gunakan Caelis atau Liura sebagai acuan. Pilih satu aksen yang langsung menjelaskan peran hero, misalnya bilah prisma pada busur Iona. Beri aksen itu ruang dengan potongan pakaian sederhana. | Rancang kostum yang sudah menarik pada pose idle. Beri bentuk luar yang khas pada bahu, kerah, atau jatuhnya kain. Hubungkan potongan itu dengan cara hero memakai senjatanya. Pusatkan detail pada wajah dan alat yang paling sering terlihat saat beraksi. |
 | Kit | Pusatkan permainan pada satu mekanik yang mudah dijelaskan. Weapon, pasif, aktif, dan platform dapat memakai atau mengisi efek yang sama. Manfaatkan pola proyektil, buff, atau pemicu yang sudah ada. | Mekanik khas dapat melibatkan beberapa fase yang saling berhubungan. Tentukan apa yang dilakukan pemain dan bagaimana mereka mengenali perpindahan fase sebelum menambah logic khusus. |
 | Rig, animasi, VFX dan SFX | Adaptasi gerakan hero dengan senjata sejenis. Satu gerakan serang bisa melayani beberapa skill. Tempatkan kilatan atau bunyi singkat pada saat efek khas terpicu. | Alokasikan gerak properti, pose, serta VFX dan SFX khusus pada momen yang perlu dibedakan pemain, misalnya saat senjata menancap, ditarik, lalu terlepas. |
 
@@ -31,7 +31,14 @@ Pada **Vela (konsep Legendary)**, harpun, kabel, dan gulungan di pinggang memben
 
 Referensi visual di workspace pendamping `AetherJump AI` ada di `HeroAssets/Iona/Portraits/Iona_Chibi_v1.png` dan `HeroAssets/Vela/Portraits/Vela_Chibi_v1.png`.
 
-Bandingkan pada tinggi tampil yang sama, dengan pose dan latar yang sebanding. Kedua rarity memakai standar proyek yang sama untuk proporsi chibi, tangan dan kaki, deformasi, layering, serta keterbacaan serangan. Jika Epic terlihat semeriah Legendary, sederhanakan ornamen sekunder atau luas VFX sambil mempertahankan ukuran tubuh dan ciri utamanya. Tentukan damage dan charge dari peran kit. Gunakan `$aetherjump-balancing` untuk growth kartu.
+### Menilai daya tarik visual sebelum rig
+
+- Sandingkan chibi baru dengan hero Epic dan Legendary pada tinggi battle, garis pijak, pose idle, dan latar yang sebanding. Nilai dulu tanpa VFX. Gunakan proporsi Liura serta standar outline, tangan, kaki, dan rendering yang sama untuk kedua rarity.
+- Pada Epic, cek apakah aksen utamanya langsung terbaca saat diperkecil. Pada Legendary, tutupi senjatanya sebentar dan lihat apakah potongan kostumnya masih bisa dikenali. Tampilkan lagi senjatanya dan periksa apakah bentuk senjata, tangan yang memakainya, dan properti pendukung terbaca sebagai satu desain. Jika ciri khas hilang di ukuran battle, perbaiki siluet, kontras, atau pose sebelum menambah ornamen.
+- Bandingkan properti dengan hero yang sudah ada. Gulungan kabel di pinggang menjelaskan cara Vela menarik harpun. Pada Silas, gulungan serupa membuat keduanya tampak terlalu dekat. Mantel berlipit pada satu bahu memberi Silas siluet penjahit kerajaan. Tiga jahitan silang pada sabuknya tersambung ke mata Needle, sementara bilah lebar dan gagang oval membuat Shear mudah dikenali.
+- Gunakan desain terakhir yang disetujui sebagai acuan bersama untuk portrait anime dan chibi. Ketika satu versi direvisi, cocokkan sisi tubuh, bentuk kostum, letak properti, dan jalur benang atau kabel pada versi pasangannya saat revisi berikutnya.
+
+Tentukan damage dan charge dari peran kit. Gunakan `$aetherjump-balancing` untuk growth kartu.
 
 ## Blueprint yang bisa dipakai ulang
 

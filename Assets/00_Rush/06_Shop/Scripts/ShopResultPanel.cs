@@ -1,3 +1,4 @@
+using LegionKnight;
 using UnityEngine;
 
 namespace Rush
@@ -6,6 +7,7 @@ namespace Rush
     {
         private const string c_SpinSource = "spin";
         [SerializeField] private SpinWheelResultPanel m_SpinReceipt;
+        [SerializeField] private RewardPopupPanel m_RewardsObtained;
 
         public override void Show(CollectibleResultData result)
         {
@@ -16,7 +18,9 @@ namespace Rush
                 return;
             }
 
-            base.Show(result);
+            if (m_RewardsObtained == null)
+                m_RewardsObtained = CanvasManager.Instance.GetPanel<LootedPanel>();
+            m_RewardsObtained?.ShowReceipt(result);
         }
     }
 }
