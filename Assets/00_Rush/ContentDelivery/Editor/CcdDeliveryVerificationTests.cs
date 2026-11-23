@@ -30,6 +30,18 @@ namespace Rush.Tests
             Assert.That(delays, Is.EqualTo(2));
         }
 
+        [Test] public async Task NewlyPublishedManifestCanBecomeAvailableAfterOneMinute()
+        {
+            const int propagationMilliseconds = 60000;
+            int elapsed = 0;
+            var verifier = new CcdPublicVerifier(_ => Task.FromResult(elapsed >= propagationMilliseconds
+                ? new CcdPublicResponse(true, 200, s_Expected)
+                : new CcdPublicResponse(false, 404, null, "Not available yet")),
+                milliseconds => { elapsed += milliseconds; return Task.CompletedTask; });
+            await verifier.Verify(c_Url, s_Expected);
+            Assert.That(elapsed, Is.GreaterThanOrEqualTo(propagationMilliseconds));
+        }
+
         [Test] public void PermanentHashMismatchNeverPassesAndReportsFileAndHttpStatus()
         {
             int requests = 0;

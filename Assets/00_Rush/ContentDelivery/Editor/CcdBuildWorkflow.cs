@@ -29,7 +29,7 @@ namespace Rush.Editor.ContentDelivery
         private const string c_BootScene = "Assets/00_Rush/ContentDelivery/Scenes/CcdBootstrap.unity";
         private const string c_RemoteScene = "Assets/00_Rush/SceneController/Scenes/Remote/Aether_Home (Used).unity";
         private const string c_Prefab = "Assets/00_Rush/UI/CanvasManager (singleton).prefab";
-        private const string c_Evidence = "C:/Users/Pongo/Documents/ChatGPT/AetherJump AI/Fixes/CcdSize100";
+        private const string c_Evidence = "Logs/CCD/BuildWorkflow";
         private string RemoteBuildPath => "ServerData/CCD/" + m_Version + "/Android";
         private string RemoteLoadPath => "https://2e84227d-0412-464d-b438-38d319c8f381.client-api.unity3dusercontent.com/client_api/v1/environments/production/buckets/" + c_Bucket + "/release_by_badge/" + m_Version + "/entry_by_path/content/?path=Android";
         private const int c_RequestTimeout = 60;
@@ -108,7 +108,7 @@ namespace Rush.Editor.ContentDelivery
                 EditorUtility.SetDirty(buildProfile); AssetDatabase.SaveAssetIfDirty(buildProfile);
             }
             var result = "Configured " + remote.entries.Count + " remote entries; original scene dirty=" + source.isDirty;
-            File.WriteAllText(c_Evidence + "/configuration.txt", result + "\n" + RemoteLoadPath);
+            WriteEvidenceInternal("/configuration.txt", result + "\n" + RemoteLoadPath);
             return result;
         }
 
@@ -161,7 +161,7 @@ namespace Rush.Editor.ContentDelivery
             }
             finally { PrefabUtility.UnloadPrefabContents(root); }
             var text = string.Join("\n", lines);
-            File.WriteAllText(c_Evidence + (remove ? "/ui-cleanup.txt" : "/ui-audit.txt"), text);
+            WriteEvidenceInternal((remove ? "/ui-cleanup.txt" : "/ui-audit.txt"), text);
             return text;
         }
 
@@ -184,16 +184,16 @@ namespace Rush.Editor.ContentDelivery
 
         public string ScheduleContentBuild()
         {
-            File.WriteAllText(c_Evidence + "/content-build-status.txt", "Queued");
+            WriteEvidenceInternal("/content-build-status.txt", "Queued");
             EditorApplication.delayCall += () =>
             {
                 try
                 {
-                    File.WriteAllText(c_Evidence + "/content-build-status.txt", "Building");
+                    WriteEvidenceInternal("/content-build-status.txt", "Building");
                     AddressableAssetSettings.BuildPlayerContent(out AddressablesPlayerBuildResult result);
-                    File.WriteAllText(c_Evidence + "/content-build-status.txt", string.IsNullOrEmpty(result.Error) ? "Succeeded\n" + result.OutputPath : "Failed\n" + result.Error);
+                    WriteEvidenceInternal("/content-build-status.txt", string.IsNullOrEmpty(result.Error) ? "Succeeded\n" + result.OutputPath : "Failed\n" + result.Error);
                 }
-                catch (Exception error) { File.WriteAllText(c_Evidence + "/content-build-status.txt", "Failed\n" + error); Debug.LogException(error); }
+                catch (Exception error) { WriteEvidenceInternal("/content-build-status.txt", "Failed\n" + error); Debug.LogException(error); }
             };
             return "Queued remote Android content build";
         }
@@ -238,7 +238,7 @@ namespace Rush.Editor.ContentDelivery
             for (int index = 0; index < files.Length; index++)
             {
                 var file = files[index];
-                File.WriteAllText(c_Evidence + "/publish-status.txt", "Uploading " + (index + 1) + "/" + files.Length + " " + file.Name);
+                WriteEvidenceInternal("/publish-status.txt", "Uploading " + (index + 1) + "/" + files.Length + " " + file.Name);
                 string hash;
                 using (var md5 = System.Security.Cryptography.MD5.Create())
                 using (var source = file.OpenRead()) hash = BitConverter.ToString(md5.ComputeHash(source)).Replace("-", "").ToLowerInvariant();
@@ -262,7 +262,7 @@ namespace Rush.Editor.ContentDelivery
             await api.AssignBadgeAsync(new AssignBadgeOptions(bucketId, m_Version, release.Releaseid));
             await api.AssignBadgeAsync(new AssignBadgeOptions(bucketId, compatibleChannel, release.Releaseid));
             var result = PublicationInternal(release.Releaseid, compatibleChannel, files, false);
-            File.WriteAllText(c_Evidence + "/publish-status.txt", result);
+            WriteEvidenceInternal("/publish-status.txt", result);
             return result;
         }
 
@@ -277,7 +277,7 @@ namespace Rush.Editor.ContentDelivery
             var baseUrl = catalogUrl.Substring(0, catalogUrl.LastIndexOf('/') + 1);
             foreach (var file in files)
             {
-                File.WriteAllText(c_Evidence + "/publish-status.txt", "Verifying existing immutable CCD: " + file.Name);
+                WriteEvidenceInternal("/publish-status.txt", "Verifying existing immutable CCD: " + file.Name);
                 await verifier.Verify(baseUrl + Uri.EscapeDataString(file.Name), File.ReadAllBytes(file.FullName));
             }
             var manifest = File.ReadAllBytes(Path.Combine(RemoteBuildPath, "content.json"));
@@ -294,7 +294,7 @@ namespace Rush.Editor.ContentDelivery
                 await CcdManagement.Instance.AssignBadgeAsync(new AssignBadgeOptions(bucketId, compatibleChannel, immutable.Releaseid));
             await verifier.Verify(validation.Policy.ManifestUrl, manifest);
             var result = PublicationInternal(immutable.Releaseid, compatibleChannel, files, true);
-            File.WriteAllText(c_Evidence + "/publish-status.txt", result);
+            WriteEvidenceInternal("/publish-status.txt", result);
             return result;
         }
 
@@ -307,6 +307,12 @@ namespace Rush.Editor.ContentDelivery
                 result.AddRange(badges);
                 if (badges.Count < 100) return result;
             }
+        }
+
+        private void WriteEvidenceInternal(string suffix, string contents)
+        {
+            Directory.CreateDirectory(c_Evidence);
+            File.WriteAllText(c_Evidence + suffix, contents);
         }
 
         private string PublicationInternal(Guid releaseId, string compatibleChannel, FileInfo[] files, bool recovered) =>

@@ -34,7 +34,8 @@ namespace Rush.Editor.ContentDelivery
     {
         private const int c_Attempts = 4;
         private const int c_TimeoutSeconds = 60;
-        private const int c_RetryDelayMilliseconds = 1500;
+        // Allow a full minute of backoff for newly assigned public badge URLs.
+        private const int c_RetryDelayMilliseconds = 10000;
         private readonly Func<string, Task<CcdPublicResponse>> m_Fetch;
         private readonly Func<int, Task> m_Delay;
 

@@ -210,7 +210,7 @@ namespace Rush.Editor.ContentDelivery
             if (!File.Exists(runtime + "/settings.json") || !File.Exists(runtime + "/catalog.bin"))
                 throw new BuildFailedException("The frozen embedded Addressables settings/catalog are missing.");
             var files = Directory.GetFiles(runtime, "*", SearchOption.AllDirectories).ToList();
-            files.AddRange(Directory.GetFiles(Path.GetDirectoryName(AssetDatabase.GetAssetPath(settings)), "*", SearchOption.AllDirectories));
+            files.AddRange(new CcdConfigurationInputFiles(Path.GetDirectoryName(AssetDatabase.GetAssetPath(settings)), runtime).Files);
             files.Add(CcdUpdateWorkflow.PolicyPath);
             files.Add("ProjectSettings/EditorBuildSettings.asset");
             var profile = BuildProfile.GetActiveBuildProfile();

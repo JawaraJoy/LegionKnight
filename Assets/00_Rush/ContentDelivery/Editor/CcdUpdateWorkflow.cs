@@ -331,7 +331,9 @@ namespace Rush.Editor.ContentDelivery
         private void AttachPolicyInternal(ContentUpdatePolicy policy)
         {
             var previous = SceneManager.GetActiveScene();
-            var scene = EditorSceneManager.OpenScene(c_Boot, OpenSceneMode.Additive);
+            var scene = SceneManager.GetSceneByPath(c_Boot);
+            bool opened = !scene.IsValid() || !scene.isLoaded;
+            if (opened) scene = EditorSceneManager.OpenScene(c_Boot, OpenSceneMode.Additive);
             try
             {
                 var bootstrap = scene.GetRootGameObjects().SelectMany(g => g.GetComponentsInChildren<CcdBootstrap>(true)).Single();
@@ -340,13 +342,19 @@ namespace Rush.Editor.ContentDelivery
                 serialized.ApplyModifiedPropertiesWithoutUndo();
                 EditorSceneManager.SaveScene(scene);
             }
-            finally { EditorSceneManager.CloseScene(scene, true); SceneManager.SetActiveScene(previous); }
+            finally
+            {
+                if (opened) EditorSceneManager.CloseScene(scene, true);
+                if (previous.IsValid() && previous.isLoaded) SceneManager.SetActiveScene(previous);
+            }
         }
 
         private void PrepareRemoteSceneInternal()
         {
             var previous = SceneManager.GetActiveScene();
-            var scene = EditorSceneManager.OpenScene(c_RemoteScene, OpenSceneMode.Additive);
+            var scene = SceneManager.GetSceneByPath(c_RemoteScene);
+            bool opened = !scene.IsValid() || !scene.isLoaded;
+            if (opened) scene = EditorSceneManager.OpenScene(c_RemoteScene, OpenSceneMode.Additive);
             try
             {
                 foreach (var service in scene.GetRootGameObjects().SelectMany(g => g.GetComponentsInChildren<UnityService>(true)))
@@ -357,7 +365,11 @@ namespace Rush.Editor.ContentDelivery
                 }
                 EditorSceneManager.SaveScene(scene);
             }
-            finally { EditorSceneManager.CloseScene(scene, true); SceneManager.SetActiveScene(previous); }
+            finally
+            {
+                if (opened) EditorSceneManager.CloseScene(scene, true);
+                if (previous.IsValid() && previous.isLoaded) SceneManager.SetActiveScene(previous);
+            }
         }
 
         private string[] EntryPathsInternal() => AddressableAssetSettingsDefaultObject.Settings.groups.Where(g => g != null)
@@ -422,7 +434,9 @@ namespace Rush.Editor.ContentDelivery
                 if (path.EndsWith(".unity", StringComparison.OrdinalIgnoreCase))
                 {
                     var previous = SceneManager.GetActiveScene();
-                    var scene = EditorSceneManager.OpenScene(path, OpenSceneMode.Additive);
+                    var scene = SceneManager.GetSceneByPath(path);
+                    bool opened = !scene.IsValid() || !scene.isLoaded;
+                    if (opened) scene = EditorSceneManager.OpenScene(path, OpenSceneMode.Additive);
                     try
                     {
                         var roots = scene.GetRootGameObjects();
@@ -435,7 +449,11 @@ namespace Rush.Editor.ContentDelivery
                             result.m_HeroIds.UnionWith(ids);
                         }
                     }
-                    finally { EditorSceneManager.CloseScene(scene, true); SceneManager.SetActiveScene(previous); }
+                    finally
+                    {
+                        if (opened) EditorSceneManager.CloseScene(scene, true);
+                        if (previous.IsValid() && previous.isLoaded) SceneManager.SetActiveScene(previous);
+                    }
                 }
                 else
                 {
