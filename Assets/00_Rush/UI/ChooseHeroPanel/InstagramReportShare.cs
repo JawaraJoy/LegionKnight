@@ -8,6 +8,7 @@ using UnityEngine.UI;
 
 namespace Rush
 {
+    // Keep the legacy type and serialized fields so existing report prefabs retain their references.
     public abstract class InstagramReportShare : MonoBehaviour
     {
         [SerializeField] private GameObject m_Dialog;
@@ -24,12 +25,14 @@ namespace Rush
         protected virtual void HandleFailure(string outcome) { }
 
         public Button OpenButton => m_Open;
+        public void Share() => ShareInternal();
 
         protected virtual void Awake()
         {
-            m_Story.onClick.AddListener(ShareStory);
-            m_Post.onClick.AddListener(SharePost);
+            m_Story.onClick.AddListener(ShareInternal);
+            m_Post.gameObject.SetActive(false);
             m_Close.onClick.AddListener(CloseInternal);
+            RefreshShareButtonInternal();
         }
 
         protected void ShowInternal(Func<Texture2D> capture)
@@ -39,18 +42,26 @@ namespace Rush
             try
             {
                 m_Image = capture();
+                if (m_Image == null) throw new InvalidOperationException("Flexing Card capture returned no image.");
                 m_Preview.texture = m_Image;
-                m_Status.text = "Choose where to share your report.";
+                m_Status.text = m_Sending ? "Finish or cancel the current share to continue."
+                    : "Share your Flexing Card with any compatible app.";
             }
             catch (Exception error)
             {
                 Debug.LogException(error, this);
-                m_Status.text = "Could not create the report. Close and try again.";
+                m_Status.text = "Could not create your Flexing Card. Close and try again.";
             }
-            m_Story.interactable = m_Post.interactable = m_Image != null;
+            RefreshShareButtonInternal();
         }
 
         protected virtual void OnDisable() => CloseInternal();
+
+        protected virtual void OnDestroy()
+        {
+            m_Story.onClick.RemoveListener(ShareInternal);
+            m_Close.onClick.RemoveListener(CloseInternal);
+        }
 
         protected void CloseInternal()
         {
@@ -64,15 +75,21 @@ namespace Rush
             }
             m_Image = null;
             m_File = null;
+            RefreshShareButtonInternal();
         }
 
-        private void ShareStory() => Send(true);
-        private void SharePost() => Send(false);
-
-        private async void Send(bool story)
+        private void RefreshShareButtonInternal()
         {
-            if (m_Image == null || m_Sending) return;
+            m_Story.interactable = m_Image != null && !m_Sending && m_Dialog.activeSelf;
+            m_Post.interactable = false;
+        }
+
+        private async void ShareInternal()
+        {
+            if (m_Image == null || m_Sending || !m_Dialog.activeInHierarchy) return;
             m_Sending = true;
+            RefreshShareButtonInternal();
+            m_Status.text = "Choose an app to share your Flexing Card.";
             int visit = m_Visit;
             string account = RewardAccount;
             string outcome;
@@ -85,11 +102,14 @@ namespace Rush
                 if (m_File == null || !File.Exists(m_File))
                 {
                     string path = bridge.CallStatic<string>("newReportPath", activity);
-                    File.WriteAllBytes(path, m_Image.EncodeToPNG());
+                    byte[] image = m_Image.EncodeToPNG();
+                    if (image == null || image.Length == 0)
+                        throw new InvalidOperationException("Flexing Card PNG is empty.");
+                    File.WriteAllBytes(path, image);
                     m_File = path;
                 }
                 var callback = new LaunchCallback();
-                bridge.CallStatic("open", activity, m_File, story, account ?? string.Empty, callback);
+                bridge.CallStatic("share", activity, m_File, account ?? string.Empty, callback);
                 outcome = await callback.Completion.Task;
 #else
                 await Task.CompletedTask;
@@ -98,23 +118,29 @@ namespace Rush
             }
             catch (Exception error)
             {
-                Debug.LogWarning("[Instagram] " + error.Message);
+                Debug.LogWarning("[Flexing Card] " + error.Message);
                 outcome = "failed";
             }
             finally { m_Sending = false; }
             if (this == null) return;
+            RefreshShareButtonInternal();
+            // A successful handoff still counts if the preview closed while the Sharesheet was open.
             if (outcome == "opened") HandleLaunch(account);
-            if (visit != m_Visit) return;
+            if (visit != m_Visit)
+            {
+                if (m_Dialog.activeSelf && m_Image != null)
+                    m_Status.text = "Share your Flexing Card with any compatible app.";
+                return;
+            }
             switch (outcome)
             {
                 case "opened":
-                    m_Status.text = story ? "Finish sharing in Instagram Stories." : "Finish sharing in Instagram Feed.";
+                    m_Status.text = "Finish sharing your Flexing Card in the selected app.";
                     break;
                 case "cancelled": m_Status.text = "Sharing cancelled."; HandleFailure(outcome); break;
-                case "saved": m_Status.text = "Image saved to Pictures/AetherJump."; HandleFailure(outcome); break;
-                case "editor": m_Status.text = "Open the Android game to share to Instagram."; HandleFailure(outcome); break;
-                case "missing": m_Status.text = "Install Instagram, then try again."; HandleFailure(outcome); break;
-                default: m_Status.text = "Could not open Instagram. Please try again."; HandleFailure(outcome); break;
+                case "editor": m_Status.text = "Open the Android game to share your Flexing Card."; HandleFailure(outcome); break;
+                case "missing": m_Status.text = "No compatible app is available to share this image."; HandleFailure(outcome); break;
+                default: m_Status.text = "Could not share your Flexing Card. Please try again."; HandleFailure(outcome); break;
             }
         }
 

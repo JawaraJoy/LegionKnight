@@ -1,32 +1,39 @@
 package com.aetherjump.share;
 
 import android.app.Activity;
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.ComponentName;
-import android.content.ContentValues;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
-import android.content.pm.ResolveInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Environment;
-import android.provider.MediaStore;
-import android.widget.Toast;
+import android.os.Handler;
+import android.os.Looper;
 import androidx.annotation.Keep;
 import androidx.core.content.FileProvider;
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.IOException;
-import java.io.OutputStream;
-import java.util.Locale;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
 
+/** The legacy class name is retained for installed Unity/JNI bindings. */
 @Keep
 public final class BattleReportInstagram {
-    private static final String INSTAGRAM = "com.instagram.android";
     private static final String PNG = "image/png";
+    private static final String PREFS = "aj.battle.share";
+    private static final String EXTRA_TOKEN = "com.aetherjump.share.TOKEN";
+    private static final String EXTRA_PATH = "com.aetherjump.share.PATH";
+    private static final String REQUEST_PREFIX = "_flex.request.";
+    private static final int SHARE_REQUEST = 4102;
+    private static final long RESULT_GRACE_MS = 350L;
+    private static final long REQUEST_LIFETIME_MS = 2L * 24 * 60 * 60 * 1000;
+    private static final Map<String, Callback> CALLBACKS = new HashMap<>();
     private BattleReportInstagram() {}
 
     public static String newReportPath(Activity host) throws IOException {
@@ -37,179 +44,201 @@ public final class BattleReportInstagram {
         if (previous != null) for (File f : previous) {
             if (f.isFile() && f.lastModified() < cutoff) f.delete();
         }
-        return File.createTempFile("AetherJump-", ".png", dir).getAbsolutePath();
+        return File.createTempFile("AetherJump-Flexing-Card-", ".png", dir).getAbsolutePath();
     }
 
     @Keep public interface Callback { @Keep void complete(String outcome); }
 
-    public static void open(Activity host, String path, boolean story, String rewardAccount, Callback callback) {
+    public static void share(Activity host, String path, String rewardAccount, Callback callback) {
+        if (callback == null) return;
+        if (host == null || path == null) { callback.complete("failed"); return; }
         host.runOnUiThread(() -> {
-            try { openOnUiThread(host, path, story, rewardAccount, callback); }
-            catch (RuntimeException unavailable) { callback.complete("failed"); }
+            String token = UUID.randomUUID().toString();
+            synchronized (BattleReportInstagram.class) { CALLBACKS.put(token, callback); }
+            try {
+                if (host.isFinishing() || host.isDestroyed()) throw new IllegalStateException("Host unavailable");
+                File directory = new File(host.getCacheDir(), "battle-reports").getCanonicalFile();
+                File file = new File(path).getCanonicalFile();
+                if (!directory.equals(file.getParentFile()) || !file.isFile() || file.length() == 0)
+                    throw new IllegalArgumentException("Missing Flexing Card image");
+                SharedPreferences prefs = host.getSharedPreferences(PREFS, 0);
+                expireRequests(host, prefs);
+                if (!prefs.edit().putString(requestKey(token), "pending")
+                        .putString(requestKey(token) + ".account", rewardAccount == null ? "" : rewardAccount)
+                        .putLong(requestKey(token) + ".created", System.currentTimeMillis()).commit())
+                    throw new IllegalStateException("Cannot persist share request");
+                Intent launch = new Intent(host, ShareActivity.class)
+                    .putExtra(EXTRA_TOKEN, token).putExtra(EXTRA_PATH, file.getAbsolutePath());
+                host.startActivity(launch);
+            } catch (IOException | RuntimeException unavailable) {
+                complete(host, token, "failed");
+                clearRequest(host, token);
+                Callback waiting;
+                synchronized (BattleReportInstagram.class) { waiting = CALLBACKS.remove(token); }
+                if (waiting != null) waiting.complete("failed");
+            }
         });
     }
 
-    // Persist a successful image handoff even if Android reclaims Unity while Instagram is open.
+    /** Compatibility for old prefab/code entry points: destinations now belong to the system picker. */
+    public static void open(Activity host, String path, boolean story, String rewardAccount, Callback callback) {
+        share(host, path, rewardAccount, callback);
+    }
+
     public static long pendingLaunch(Activity host, String account) {
-        return host.getSharedPreferences("aj.battle.share", 0).getLong(account, 0L);
+        return host.getSharedPreferences(PREFS, 0).getLong(account, 0L);
     }
 
     public static synchronized long pendingAge(Activity host, String account, long stamp) {
-        SharedPreferences prefs = host.getSharedPreferences("aj.battle.share", 0);
+        SharedPreferences prefs = host.getSharedPreferences(PREFS, 0);
         if (prefs.getLong(account, 0L) != stamp) return -1;
         long uptime = prefs.getLong(account + ".elapsed", -1L);
         long now = android.os.SystemClock.elapsedRealtime();
         if (uptime >= 0 && now >= uptime && Math.abs((System.currentTimeMillis() - stamp) - (now - uptime)) < 60000)
             return now - uptime;
-        // After reboot, trust the calendar only to expire old handoffs; never claim a future launch.
         return Math.max(0L, System.currentTimeMillis() - stamp);
     }
 
     public static synchronized void acknowledgeLaunch(Activity host, String account, long stamp) {
         if (pendingLaunch(host, account) == stamp)
-            host.getSharedPreferences("aj.battle.share", 0).edit().remove(account).remove(account + ".elapsed").commit();
+            host.getSharedPreferences(PREFS, 0).edit().remove(account).remove(account + ".elapsed").commit();
     }
 
-    private static synchronized void launched(Activity host, String account, Callback callback) {
-        if (account != null && !account.isEmpty())
-            host.getSharedPreferences("aj.battle.share", 0).edit().putLong(account, System.currentTimeMillis())
-                .putLong(account + ".elapsed", android.os.SystemClock.elapsedRealtime()).commit();
-        callback.complete("opened");
+    private static String requestKey(String token) { return REQUEST_PREFIX + token; }
+
+    private static synchronized void complete(Context context, String token, String outcome) {
+        if (token == null) return;
+        SharedPreferences prefs = context.getSharedPreferences(PREFS, 0);
+        String previous = prefs.getString(requestKey(token), null);
+        // A genuine system selection can arrive after the chooser's cancellation/result callback.
+        // Keep that proof recoverable, while the Unity callback is still completed only once.
+        if (!"pending".equals(previous) && !("opened".equals(outcome) && "cancelled".equals(previous))) return;
+        SharedPreferences.Editor edit = prefs.edit().putString(requestKey(token), outcome);
+        if ("opened".equals(outcome)) {
+            String account = prefs.getString(requestKey(token) + ".account", "");
+            if (!account.isEmpty()) edit.putLong(account, System.currentTimeMillis())
+                .putLong(account + ".elapsed", android.os.SystemClock.elapsedRealtime());
+        }
+        // One atomic receipt survives Unity process death while the destination app is open.
+        boolean persisted = edit.commit();
+        Callback callback = CALLBACKS.remove(token);
+        if (callback != null) callback.complete(persisted ? outcome : "failed");
     }
 
-    private static void openOnUiThread(Activity host, String path, boolean story, String rewardAccount, Callback callback) {
-        PackageManager pm = host.getPackageManager();
-        try {
-            pm.getApplicationInfo(INSTAGRAM, 0);
-        } catch (PackageManager.NameNotFoundException missing) {
-            callback.complete("missing");
-            return;
-        }
-        File file = new File(path);
-        Uri uri = FileProvider.getUriForFile(host, host.getPackageName() + ".battlereports", file);
-        Intent send = new Intent(Intent.ACTION_SEND).setType(PNG).setPackage(INSTAGRAM);
-        send.putExtra(Intent.EXTRA_STREAM, uri);
-        Intent destination = null;
-        if (story) {
-            String id = metaAppId(host);
-            if (!id.isEmpty()) {
-                Intent editStory = new Intent("com.instagram.share.ADD_TO_STORY").setPackage(INSTAGRAM);
-                editStory.setType(PNG);
-                editStory.putExtra("interactive_asset_uri", uri);
-                editStory.putExtra("source_application", id);
-                editStory.putExtra("top_background_color", "#282641");
-                editStory.putExtra("bottom_background_color", "#282641");
-                ResolveInfo storyTarget = pm.resolveActivity(editStory, PackageManager.MATCH_DEFAULT_ONLY);
-                if (isInstagram(storyTarget))
-                    destination = editStory.setComponent(new ComponentName(INSTAGRAM, storyTarget.activityInfo.name));
-            }
-        }
-        if (destination == null) {
-            for (ResolveInfo result : pm.queryIntentActivities(send, PackageManager.MATCH_DEFAULT_ONLY)) {
-                if (!isInstagram(result)) continue;
-                String name = result.activityInfo.name.toLowerCase(Locale.ROOT);
-                if (story ? name.contains("story") || name.contains("stories") : name.contains("feed")) {
-                    destination = new Intent(send).setComponent(new ComponentName(INSTAGRAM, result.activityInfo.name));
-                    break;
-                }
-            }
-        }
-        String route = story ? "Stories" : "Feed";
-        send.setClipData(ClipData.newRawUri("AetherJump Report", uri));
-        send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        if (destination != null) {
-            destination.setClipData(send.getClipData());
-            destination.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            host.startActivity(destination);
-            launched(host, rewardAccount, callback);
-            return;
-        }
+    private static void clearRequest(Context context, String token) {
+        if (token == null) return;
+        context.getSharedPreferences(PREFS, 0).edit().remove(requestKey(token))
+            .remove(requestKey(token) + ".account").remove(requestKey(token) + ".created").commit();
+    }
 
-        java.util.List<ResolveInfo> targets = new java.util.ArrayList<>();
-        for (ResolveInfo target : pm.queryIntentActivities(send, PackageManager.MATCH_DEFAULT_ONLY))
-            if (isInstagram(target)) targets.add(target);
-        if (targets.isEmpty() && Build.VERSION.SDK_INT < 29) { callback.complete("failed"); return; }
-        android.app.AlertDialog.Builder options = new android.app.AlertDialog.Builder(host)
-            .setTitle("Instagram " + route)
-            .setMessage("Choose the destination in Instagram, or save the report to your gallery.")
-            .setNegativeButton("Cancel", (dialog, which) -> callback.complete("cancelled"))
-            .setOnCancelListener(dialog -> callback.complete("cancelled"));
-        if (!targets.isEmpty()) options.setPositiveButton("Open Instagram", (dialog, which) -> {
-            if (targets.size() == 1) {
-                launchImage(host, send, targets.get(0), rewardAccount, callback);
+    private static void expireRequests(Context context, SharedPreferences prefs) {
+        long cutoff = System.currentTimeMillis() - REQUEST_LIFETIME_MS;
+        for (Map.Entry<String, ?> entry : prefs.getAll().entrySet()) {
+            String key = entry.getKey();
+            if (key.startsWith(REQUEST_PREFIX) && key.endsWith(".created")
+                    && entry.getValue() instanceof Long && (Long) entry.getValue() < cutoff) {
+                String token = key.substring(REQUEST_PREFIX.length(), key.length() - ".created".length());
+                clearRequest(context, token);
+            }
+        }
+    }
+
+    @Keep
+    public static final class ShareReceiver extends BroadcastReceiver {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (context == null || intent == null) return;
+            String token = intent.getStringExtra(EXTRA_TOKEN);
+            if (token == null) return;
+            ComponentName chosen = intent.getParcelableExtra(Intent.EXTRA_CHOSEN_COMPONENT);
+            if (Build.VERSION.SDK_INT >= 35) {
+                android.service.chooser.ChooserResult result =
+                    intent.getParcelableExtra(Intent.EXTRA_CHOOSER_RESULT, android.service.chooser.ChooserResult.class);
+                if (result != null) chosen = result.getType() ==
+                    android.service.chooser.ChooserResult.CHOOSER_RESULT_SELECTED_COMPONENT
+                    ? result.getSelectedComponent() : null;
+            }
+            // A chooser opening, Copy/Edit action, or cancellation is not an app handoff.
+            if (chosen != null) complete(context, token, "opened");
+        }
+    }
+
+    /** Hosts the system picker so dismissal can finish the Unity callback without guessing on resume. */
+    @Keep
+    public static final class ShareActivity extends Activity {
+        private final Handler handler = new Handler(Looper.getMainLooper());
+        private String token;
+        private PendingIntent selection;
+        private boolean started;
+        private final Runnable finishResult = () -> {
+            complete(this, token, "cancelled"); // Ignored after a selected-component receipt.
+            finish();
+        };
+
+        @Override protected void onCreate(Bundle state) {
+            super.onCreate(state);
+            token = getIntent().getStringExtra(EXTRA_TOKEN);
+            if (token == null || !"pending".equals(getSharedPreferences(PREFS, 0).getString(requestKey(token), null))) {
+                finish();
                 return;
             }
-            String[] labels = new String[targets.size()];
-            for (int i = 0; i < targets.size(); i++) labels[i] = targets.get(i).loadLabel(pm).toString();
-            new android.app.AlertDialog.Builder(host).setTitle("Choose Instagram destination")
-                .setItems(labels, (picker, index) -> launchImage(host, send, targets.get(index), rewardAccount, callback))
-                .setNegativeButton("Cancel", (picker, index) -> callback.complete("cancelled"))
-                .setOnCancelListener(picker -> callback.complete("cancelled")).show();
-        });
-        if (Build.VERSION.SDK_INT >= 29) options.setNeutralButton("Save image", (dialog, which) -> {
+            started = state != null && state.getBoolean("started");
+            if (started) return;
             try {
-                saveToPictures(host, file);
-                callback.complete("saved");
-                Toast.makeText(host, "Saved to Pictures/AetherJump.", Toast.LENGTH_LONG).show();
-                Intent launch = pm.getLaunchIntentForPackage(INSTAGRAM);
-                if (launch != null) launchSafely(host, launch);
-            } catch (IOException | RuntimeException error) { callback.complete("failed"); }
-        });
-        options.show();
-    }
-
-    private static boolean isInstagram(ResolveInfo info) {
-        return info != null && info.activityInfo != null && info.activityInfo.exported
-            && INSTAGRAM.equals(info.activityInfo.packageName);
-    }
-
-    private static void launchImage(Activity host, Intent send, ResolveInfo target, String account, Callback callback) {
-        try {
-            send.setComponent(new ComponentName(INSTAGRAM, target.activityInfo.name));
-            host.startActivity(send);
-            launched(host, account, callback);
-        } catch (RuntimeException unavailable) { callback.complete("failed"); }
-    }
-
-    private static String metaAppId(Activity host) {
-        try {
-            ApplicationInfo data = host.getPackageManager().getApplicationInfo(host.getPackageName(), PackageManager.GET_META_DATA);
-            Bundle values = data.metaData;
-            Object value = values == null ? null : values.get("com.facebook.sdk.ApplicationId");
-            if (value instanceof Integer) value = host.getString((Integer) value);
-            String id = value == null ? "" : value.toString().replaceFirst("^fb", "");
-            return id.matches("[1-9][0-9]{4,}") ? id : "";
-        } catch (Exception ignored) { return ""; }
-    }
-
-    private static void launchSafely(Activity host, Intent intent) {
-        try { host.startActivity(intent); }
-        catch (RuntimeException unavailable) {
-            Toast.makeText(host, "Could not open Instagram. Please try again.", Toast.LENGTH_LONG).show();
-        }
-    }
-
-    private static void saveToPictures(Activity host, File file) throws IOException {
-        ContentValues values = new ContentValues();
-        values.put(MediaStore.Images.Media.DISPLAY_NAME, file.getName());
-        values.put(MediaStore.Images.Media.MIME_TYPE, PNG);
-        values.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/AetherJump");
-        values.put(MediaStore.Images.Media.IS_PENDING, 1);
-        Uri saved = host.getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
-        if (saved == null) throw new IOException("Cannot create image");
-        try {
-            try (OutputStream out = host.getContentResolver().openOutputStream(saved);
-                 FileInputStream in = new FileInputStream(file)) {
-                if (out == null) throw new IOException("Cannot open image");
-                byte[] buf = new byte[16384];
-                for (int count; (count = in.read(buf)) != -1;) out.write(buf, 0, count);
+                File file = new File(getIntent().getStringExtra(EXTRA_PATH));
+                if (!file.isFile() || file.length() == 0) throw new IllegalArgumentException("Missing image");
+                Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".battlereports", file);
+                Intent send = new Intent(Intent.ACTION_SEND).setType(PNG)
+                    .putExtra(Intent.EXTRA_STREAM, uri).putExtra(Intent.EXTRA_TITLE, "AetherJump Flexing Card");
+                send.setClipData(ClipData.newRawUri("AetherJump Flexing Card", uri));
+                send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                if (getPackageManager().queryIntentActivities(send, PackageManager.MATCH_DEFAULT_ONLY).isEmpty()) {
+                    complete(this, token, "missing");
+                    finish();
+                    return;
+                }
+                Intent selected = new Intent(this, ShareReceiver.class)
+                    .setData(Uri.parse("aetherjump-share://" + token)).putExtra(EXTRA_TOKEN, token);
+                int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_ONE_SHOT;
+                if (Build.VERSION.SDK_INT >= 31) flags |= PendingIntent.FLAG_MUTABLE;
+                selection = PendingIntent.getBroadcast(this, 0, selected, flags);
+                Intent chooser = Intent.createChooser(send, "Share Flexing Card", selection.getIntentSender());
+                chooser.setClipData(send.getClipData());
+                chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                started = true;
+                startActivityForResult(chooser, SHARE_REQUEST);
+            } catch (RuntimeException unavailable) {
+                complete(this, token, "failed");
+                finish();
             }
-            values.clear();
-            values.put(MediaStore.Images.Media.IS_PENDING, 0);
-            if (host.getContentResolver().update(saved, values, null, null) < 1) throw new IOException("Cannot publish image");
-        } catch (IOException | RuntimeException error) {
-            host.getContentResolver().delete(saved, null, null);
-            throw error;
+        }
+
+        @Override protected void onSaveInstanceState(Bundle state) {
+            state.putBoolean("started", started);
+            super.onSaveInstanceState(state);
+        }
+
+        @Override protected void onActivityResult(int request, int result, Intent data) {
+            super.onActivityResult(request, result, data);
+            if (request == SHARE_REQUEST) {
+                // The selected-target broadcast and activity result are dispatched independently.
+                handler.removeCallbacks(finishResult);
+                handler.postDelayed(finishResult, RESULT_GRACE_MS);
+            }
+        }
+
+        @Override protected void onDestroy() {
+            handler.removeCallbacks(finishResult);
+            if (isFinishing()) {
+                complete(this, token, "cancelled");
+                // Keep a cancelled request long enough for a delayed system selection receipt.
+                // No receipt is created by cancellation itself.
+                if (!"cancelled".equals(getSharedPreferences(PREFS, 0).getString(requestKey(token), null))) {
+                    clearRequest(this, token);
+                    if (selection != null) selection.cancel();
+                }
+            }
+            super.onDestroy();
         }
     }
 }
+

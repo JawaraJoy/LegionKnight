@@ -15,7 +15,7 @@ namespace Rush
         private const float c_RetrySeconds = 15f;
         private const string c_Offer = "Daily bonus: +10 Diamonds";
         private const string c_Claimed = "Bonus claimed today";
-        private const string c_Failure = "Couldn't open Instagram. No Diamonds awarded.";
+        private const string c_Failure = "Couldn't share your Flexing Card. No Diamonds awarded.";
 
         [Serializable] private sealed class BonusUI
         {
@@ -33,7 +33,7 @@ namespace Rush
         [SerializeField] private BonusUI m_BonusUI;
         private string m_Account, m_Notice;
         private bool m_Busy, m_Claimed, m_StatusKnown;
-        private double m_NextCheck, m_Reset;
+        private double m_NextCheck, m_Reset, m_NextReceiptCheck;
         protected override string RewardAccount => SeasonalRanks.PlayerId;
 
         public void Show(UnitConfig hero, StageMode mode, int wave, int score)
@@ -48,7 +48,7 @@ namespace Rush
         {
             m_StatusKnown = false;
             m_Notice = null;
-            m_NextCheck = 0;
+            m_NextCheck = m_NextReceiptCheck = 0;
             PaintInternal();
         }
 
@@ -60,7 +60,7 @@ namespace Rush
                 m_Account = account;
                 m_StatusKnown = m_Claimed = false;
                 m_Notice = null;
-                m_NextCheck = 0;
+                m_NextCheck = m_NextReceiptCheck = 0;
                 PaintInternal();
             }
             if (account == null || m_Busy) return;
@@ -72,7 +72,25 @@ namespace Rush
                 m_NextCheck = 0;
                 PaintInternal();
             }
+            if (now >= m_NextReceiptCheck)
+            {
+                m_NextReceiptCheck = now + c_RetrySeconds;
+                try
+                {
+                    // A selected-target receipt can arrive after the picker cancellation callback.
+                    if (PendingInternal(account) > 0) m_NextCheck = 0;
+                }
+                catch (Exception error)
+                {
+                    Debug.LogWarning("[Flexing Card bonus] Could not check share receipt: " + error.Message);
+                }
+            }
             if (now >= m_NextCheck) SyncInternal(account);
+        }
+
+        private void OnApplicationFocus(bool focused)
+        {
+            if (focused) m_NextReceiptCheck = 0;
         }
 
         protected override void HandleLaunch(string account)
@@ -83,7 +101,7 @@ namespace Rush
                 m_Account = account;
                 m_StatusKnown = m_Claimed = false;
             }
-            m_Notice = "Instagram opened. Checking daily bonus…";
+            m_Notice = "Share destination selected. Checking daily bonus…";
             PaintInternal();
             m_NextCheck = 0;
             if (!m_Busy) SyncInternal(account);
@@ -93,7 +111,7 @@ namespace Rush
         {
             m_Notice = outcome switch
             {
-                "cancelled" => "Sharing cancelled. No Diamonds awarded.",
+                "cancelled" => "Sharing cancelled.",
                 "saved" => "Image saved only. No Diamonds awarded.",
                 _ => c_Failure
             };
@@ -108,7 +126,7 @@ namespace Rush
             m_BonusUI.button.text = !signedIn ? "Sign in for +10 Diamonds"
                 : m_StatusKnown && m_Claimed ? c_Claimed : c_Offer;
             m_BonusUI.message.text = m_Notice ?? (m_StatusKnown && m_Claimed
-                ? c_Claimed : signedIn ? "Open Instagram from Story or Post for 10 Diamonds once a day."
+                ? c_Claimed : signedIn ? "Share your Flexing Card to an app for 10 Diamonds once a day."
                 : "Sign in to earn the daily share bonus.");
         }
 
@@ -166,7 +184,7 @@ namespace Rush
             {
                 if (this != null && account == RewardAccount)
                 {
-                    if (stamp > 0) m_Notice = "Instagram opened. Reconnecting to check your bonus…";
+                    if (stamp > 0) m_Notice = "Share destination selected. Reconnecting to check your bonus…";
                     m_NextCheck = Time.realtimeSinceStartupAsDouble + c_RetrySeconds;
                     PaintInternal();
                     Debug.LogWarning("[Battle Report bonus] " + error.Message);
